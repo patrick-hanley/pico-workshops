@@ -59,30 +59,58 @@ flies around and over it (arrivals descend toward the cup, departures climb out 
 is hidden, "ground level" is the coffee surface, and aircraft keep their own materials (selected one
 turns white). Code: `src/HomeScene.tsx`, shared aircraft in `src/AircraftEntity.tsx`.
 
-### Presentation preview (no emulator)
+### Presentation preview: teacups on a table (no emulator)
 
-`cd start && npm run dev`, then open **http://localhost:5306/preview.html**. It is the same Home scene
-in a plain browser (three.js): orbit with the mouse, space pauses the slow auto-rotate, `H` hides the text.
-Options: `?demo` (offline sample traffic, 27 aircraft, loops), `?size=2.5` (plane size), `?alt=6` (altitude
-exaggeration). Without `?demo` it uses live adsb.lol traffic and falls back to the sample. Code: `start/src/preview3d.ts`.
+`cd start && npm run dev`, then open **http://localhost:5306/preview.html**. It is the Home scene in a plain
+browser (three.js), with as many teacups as you like (up to 8): each cup is an airport, and that airport's
+traffic flies around and over it. The airport code sits on the table in front of each saucer; click it to
+pick another airport (any of ~3,200 commercial airports, search by code, city or name), or remove the cup with
+its ×. **Add a cup** is in the side panel. Your cups are remembered. Orbit with the mouse, space pauses the slow
+turn, `H` hides the controls.
 
-### Your own photo, with 24 h of traffic (no emulator)
+Options: `?airports=SFO,OAK,SJC` (the default), `?demo` (offline: SFO's recorded sample minute, turned a little
+for each other cup so they don't look identical), `?size=2.5` (plane size), `?alt=6` (altitude stretch).
+Without `?demo` it shows live traffic from the dev server (see Data below) and the sample until that arrives.
+Code: `start/src/preview3d.ts`.
 
-`cd start && npm run dev`, open **http://localhost:5306/photo.html**, drop in a photo that has a coffee cup
-in it, then click three points on the rim of the cup's opening: the left edge, the right edge, then a
-point on the near edge. The opening becomes SFO and the last 24 hours of traffic replays over the photo
-as 3D aircraft with altitude-coloured trails (arrivals descend into the cup, departures climb out).
-The three clicks are remembered per photo; `R` re-marks them. Space pauses, `H` hides the controls,
-`T` toggles trails, `G` toggles ground traffic (parked and taxiing aircraft, off by default; they pile up in the
-cup, because that is where SFO is).
+### Your own photo of your cups (no emulator)
 
-- Sliders: plane size, spread (how big the 30 nm map is in the photo), altitude stretch, rotate map
-  (turn the compass to match the photo). Speeds 10x to 200x (the max); 100x, the default, plays 24 h in about 14 minutes and 200x in 7.
-- Data: adsb.lol heatmap slices through the dev server's `/history`. The first 24 h load downloads
-  about 800 MB (48 slices) and then comes from `recordings/heatmap/`. adsb.lol's main host refuses Node's
-  TLS handshake (403), so `history.ts` falls back to `curl`, which must be on PATH.
-- Options: `?hours=12`, `?img=/photos/x.jpg` (file in `start/public/photos/`), `?cal=x1,y1,x2,y2,x3,y3`
-  (rim points as 0-1 fractions), `?debug` (draws the fitted rim ellipse). Math: `src/photoCal.ts`.
+`cd start && npm run dev`, open **http://localhost:5306/photo.html** and drop in a photo with one or more cups
+in it. Every cup is found for you, rim included: no clicking the lip. Each cup becomes an airport (SFO, OAK,
+SJC, then other big airports; click the code under a cup to change it), and that airport's traffic flies over
+the cup as 3D aircraft with altitude-coloured trails, the opening standing in for the airport (arrivals descend
+into the cup, departures climb out). Missed a cup? Click it once and its rim is fitted from there. Remove a cup
+with the × on its label. Cups and airports are remembered per photo; **Find cups again** (`R`) starts over.
+
+- **Live or Replay:** Live shows each airport now. Replay plays back what has been recorded (up to 24 h) at
+  10x to 200x. It starts in Replay when at least 20 minutes are recorded for the cups' airports.
+- **Keys:** space pauses the replay, `H` hides the controls, `T` trails, `G` ground traffic (parked and taxiing
+  aircraft, off by default; they pile up in the cup, because that is where the airport is).
+- **Sliders:** plane size, spread (how big each airport's 30 nm circle is in the photo; set automatically so
+  neighbouring cups overlap little), altitude stretch, turn the map (match the compass to the photo).
+- **How the cups are found:** MediaPipe's object detector (EfficientDet-Lite2, COCO `cup` / `wine glass` /
+  `bowl`) runs in the browser; the photo never leaves your machine. The model (~12 MB) and its WASM runtime
+  load from Google's and jsDelivr's CDNs the first time. Then `src/rimFit.ts` searches each cup's box for the
+  ellipse that runs along the strongest edges and whose ends meet the cup's sides (the lip, not the coffee).
+  Code: `src/cupDetect.ts`, `src/rimFit.ts`; labels and the airport picker: `src/cupUi.ts`; page: `src/photo3d.ts`.
+- **Options:** `?img=/photos/x.jpg` (a file in `start/public/photos/`), `?airports=SFO,LHR` (cups left to right),
+  `?mode=live|replay`, `?hours=12`, `?size=`, `?spread=`, `?alt=`, `?speed=`, `?debug` (draws the fitted rims).
+
+### Data for any airport
+
+- **Airports:** `start/src/data/airports.json`, every large airport plus every medium one with scheduled service
+  that has an IATA code (OurAirports, public domain). Regenerate with `node tools/gen-airports.mjs`.
+- **The dev server is the only thing that calls adsb.lol.** Its recorder (`start/recorder.ts`) records SFO plus
+  every airport a page has asked about in the last 3 days (`recordings/airports.json`), one request at a time,
+  at most one every 2.5 s, and backs off (90 s, doubling to 15 min) when adsb.lol answers HTTP 429. Recordings:
+  `recordings/YYYY-MM-DD.ndjson` (SFO) and `recordings/YYYY-MM-DD.<ICAO>.ndjson`, pruned after 3 days.
+- **`GET /live?airports=KSFO,KOAK`** returns each airport's newest recorded frame (at most a minute old);
+  **`GET /history?hours=24&airports=KSFO,KOAK`** returns the recording, one tagged NDJSON line per frame. Without
+  `airports`, `/history` still returns SFO only, untagged, for the headset app.
+- `/history` also tries adsb.lol's half-hour heatmap archive for older traffic (decoded once per slice for all
+  requested airports, cached in `recordings/heatmap/`). On 2026-11-27 adsb.lol blocked this machine's network
+  from that archive ("access blocked"); the server notices and uses local recordings only for 30 min at a time.
+  So replay holds what the dev server (or `npm run record`) has recorded: leave it running to build up history.
 
 ### Realistic planes (photo and preview pages)
 

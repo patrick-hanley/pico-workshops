@@ -112,10 +112,15 @@ export function pickAirport(anchor: HTMLElement): Promise<Airport | null> {
   p.q.value = ''
   render()
   p.root.showPopover()
+  // Open below the label when there is room, else above it, growing away from the label so the
+  // list can shrink while typing without the box jumping.
   const r = anchor.getBoundingClientRect()
-  const pw = p.root.offsetWidth, ph = p.root.offsetHeight
-  p.root.style.left = `${Math.min(innerWidth - pw - 8, Math.max(8, r.left))}px`
-  p.root.style.top = `${r.bottom + 6 + ph < innerHeight ? r.bottom + 6 : Math.max(8, r.top - ph - 6)}px`
+  const below = innerHeight - r.bottom - 14, above = r.top - 14
+  const down = below >= 220 || below >= above
+  p.list.style.maxHeight = `${Math.max(120, Math.min(300, (down ? below : above) - 60))}px`
+  p.root.style.left = `${Math.min(innerWidth - p.root.offsetWidth - 8, Math.max(8, r.left))}px`
+  p.root.style.top = down ? `${r.bottom + 6}px` : 'auto'
+  p.root.style.bottom = down ? 'auto' : `${innerHeight - r.top + 6}px`
   p.q.focus()
   return new Promise((res) => { resolve = res })
 }

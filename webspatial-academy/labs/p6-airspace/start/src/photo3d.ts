@@ -128,16 +128,38 @@ function changeAirport(c: Cup, a: Airport) {
   for (const hex of [...c.planes.keys()]) dropPlane(c, hex)
   c.shown = -1
   c.label.setAirport(a)
+  placeLabels()
   saveCups()
   void ensureTraffic()
 }
 
-function placeLabel(c: Cup) {
+// Labels go under their cup unless that covers another cup or label; then above it, then wherever
+// overlaps least. Rectangles in displayed-photo pixels.
+type Rect = { x0: number; y0: number; x1: number; y1: number }
+const overlapArea = (p: Rect, q: Rect) => Math.max(0, Math.min(p.x1, q.x1) - Math.max(p.x0, q.x0)) * Math.max(0, Math.min(p.y1, q.y1) - Math.max(p.y0, q.y0))
+function cupRect(c: Cup): Rect {
+  const e = c.found.ellipse, w = W(), h = H()
+  return { x0: (e.cx - e.a) * w, x1: (e.cx + e.a) * w, y0: e.cy * h - e.b * w, y1: Math.max(c.found.bottom * h, e.cy * h + e.b * w) }
+}
+function placeLabels() {
   const w = W(), h = H()
-  const x = Math.min(w - 60, Math.max(60, c.found.ellipse.cx * w))
-  const y = Math.min(h - 56, c.found.bottom * h + 10)
-  c.label.el.style.left = `${x}px`
-  c.label.el.style.top = `${y}px`
+  const placed: Rect[] = []
+  for (const c of [...cups].sort((p, q) => q.found.ellipse.cy - p.found.ellipse.cy)) { // nearest cups first
+    const lw = c.label.el.offsetWidth || 220, lh = c.label.el.offsetHeight || 44
+    const cx = Math.min(w - lw / 2 - 4, Math.max(lw / 2 + 4, c.found.ellipse.cx * w))
+    const own = cupRect(c)
+    const others = [...cups.filter((o) => o !== c).map(cupRect), ...placed]
+    const candidates = [own.y1 + 10, own.y0 - lh - 10, own.y1 - lh - 4].map((y) => Math.min(h - lh - 4, Math.max(4, y)))
+    let best = candidates[0], bestCost = Infinity
+    for (const [i, y] of candidates.entries()) {
+      const r = { x0: cx - lw / 2, x1: cx + lw / 2, y0: y, y1: y + lh }
+      const cost = others.reduce((s, o) => s + overlapArea(r, o), 0) + overlapArea(r, own) * 0.5 + i // ties keep "under"
+      if (cost < bestCost) { best = y; bestCost = cost }
+    }
+    placed.push({ x0: cx - lw / 2, x1: cx + lw / 2, y0: best, y1: best + lh })
+    c.label.el.style.left = `${cx}px`
+    c.label.el.style.top = `${best}px`
+  }
 }
 
 function dropPlane(c: Cup, hex: string) {
@@ -152,6 +174,7 @@ function removeCup(c: Cup) {
   scene.remove(c.root)
   c.label.el.remove()
   cups = cups.filter((x) => x !== c)
+  placeLabels()
   saveCups()
   autoSpread()
   if (!cups.length) setStatus('No cups. <strong>Click a cup</strong> in the photo to add it.')
@@ -216,10 +239,8 @@ function layout() {
   marksCanvas.height = h * devicePixelRatio
   marksCanvas.style.width = `${w}px`
   marksCanvas.style.height = `${h}px`
-  for (const c of cups) {
-    c.view = cupView(c)
-    placeLabel(c)
-  }
+  for (const c of cups) c.view = cupView(c)
+  placeLabels()
   drawMarks()
 }
 
@@ -454,7 +475,6 @@ function paintModeNote() {
   if (loading) note = 'Loading recorded traffic…'
   else if (failed) note = `Recorded traffic did not load: ${failed}`
   else if (mode === 'live') note = have > 0 ? `Replay has ${fmtSpan(have)} recorded so far.` : 'Nothing recorded yet for these airports. The dev server records them from now on, so replay fills in while it runs.'
-  else if (have < HOURS * 3_600_000 * 0.9) note = `Replay covers what the dev server has recorded (${fmtSpan(have)}).`
   $('mode-note').textContent = note
 }
 

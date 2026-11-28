@@ -112,7 +112,7 @@ async function prune() {
 // Starts polling; returns a stop function. Only one recorder per process, even across Vite restarts.
 // One request at a time, round-robin over the recorded airports: SFO alone every POLL_MS, several
 // airports spread so the whole machine never asks adsb.lol more than once per MIN_GAP_MS. A newly
-// watched airport goes to the front of the queue. HTTP 429 (rate limited) pauses everything.
+// watched airport goes to the front of the queue. HTTP 429 (rate limited) pauses everything, longer each time.
 export function startRecorder(log: (msg: string) => void = () => {}): () => void {
   const g = globalThis as { __airspaceRecorder?: () => void }
   if (g.__airspaceRecorder) return g.__airspaceRecorder
@@ -121,6 +121,7 @@ export function startRecorder(log: (msg: string) => void = () => {}): () => void
   let saved = 0
   let idleLogged = false
   let turn = 0
+  let limited = 0 // consecutive HTTP 429s: each one doubles the pause, up to 15 min
   const polled = new Set<string>()
   const tick = async () => {
     if (stopped) return
@@ -138,6 +139,7 @@ export function startRecorder(log: (msg: string) => void = () => {}): () => void
         try {
           const n = await recordOnce(icao)
           failures = 0
+          limited = 0
           if (saved++ % 360 === 0) {
             log(`recorder: saved ${n} aircraft at ${icao} (logs about once an hour) -> ${RECORD_DIR}`)
             prune().catch(() => {}) // also hourly, so a long-running recorder cleans up
@@ -145,8 +147,8 @@ export function startRecorder(log: (msg: string) => void = () => {}): () => void
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err)
           if (/HTTP 429/.test(msg)) {
-            delay = RATE_LIMIT_PAUSE_MS
-            log(`recorder: adsb.lol says we are asking too often (HTTP 429); pausing ${RATE_LIMIT_PAUSE_MS / 1000} s`)
+            delay = Math.min(15 * 60_000, RATE_LIMIT_PAUSE_MS * 2 ** limited++)
+            log(`recorder: adsb.lol says we are asking too often (HTTP 429); pausing ${Math.round(delay / 1000)} s`)
           } else if (failures++ % 30 === 0) log(`recorder: ${icao}: ${msg}`)
         }
       }

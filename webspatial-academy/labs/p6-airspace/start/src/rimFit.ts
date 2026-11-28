@@ -196,7 +196,7 @@ export function fitRimNear(m: EdgeMap, x: number, y: number): (RimFit & { box: B
 const MIN_ELEV = (8 * Math.PI) / 180
 const MAX_ELEV = (88 * Math.PI) / 180
 
-// The camera seen from this rim: same shape photoCal.cupView returns for three clicks.
+// The camera that sees this rim (b/a = sin(elevation)).
 export function ellipseToView(e: Ellipse): CupView {
   const elev = Math.min(MAX_ELEV, Math.max(MIN_ELEV, Math.asin(Math.min(1, e.b / e.a))))
   return { cx: e.cx, cy: e.cy, a: e.a, b: e.a * Math.sin(elev), roll: e.roll, elev }

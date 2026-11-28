@@ -1,6 +1,23 @@
-# SFO Airspace: where we are (handoff, 2026-09-26)
+# SFO Airspace: where we are (handoff, 2026-11-27)
 
 Read this first when resuming. The app lives in `start/`; helper scripts in `tools/`.
+
+## Done: many cups, one airport each (2026-11-27)
+
+Plan: `docs/plans/2026-11-27-001-feat-p6-multi-cup-airports-plan.md` (repo root). Details in README, sections
+"Presentation preview", "Your own photo of your cups" and "Data for any airport".
+
+- `photo.html`: cups and rims found automatically (MediaPipe detector + `src/rimFit.ts`), click a missed cup to
+  add it, per-cup airport picker, labels under the cups (placed to avoid covering other cups), Live/Replay.
+- `preview.html`: 1-8 teacups on the table, labelled, each with its airport's traffic.
+- Any airport: `src/airports.ts` (+ `tools/gen-airports.mjs`), origin-aware `src/geo.ts`, multi-airport heatmap
+  decode, `/history?airports=`, new `/live`, recorder records every requested airport.
+- Verified (Intel Mac, headless Chrome): 65 unit tests pass (+1 skipped), `npm run build` passes, cups found
+  on 7 of 8 public test photos (the 8th, three cups held up seen from above, finds 1 of 3; a click adds each other),
+  rims land on the lip or within a few % of it, picker / remove / add / persistence exercised through the page.
+- NOT verified: live traffic for non-SFO airports end to end. adsb.lol rate-limited this machine (HTTP 429) while
+  this was built, and has blocked its network from the heatmap archive (403 "access blocked"). The recorder now
+  backs off; once 429s stop, OAK/SJC/... recordings fill in and `/live` serves them.
 
 ## Done and verified (Intel Mac, web-only track: no PICO emulator here)
 
@@ -17,7 +34,7 @@ Read this first when resuming. The app lives in `start/`; helper scripts in `too
 - Flat map (`src/FlatMap.tsx`): NEW real top-down silhouettes per aircraft kind
   (`src/silhouettes.ts`), kind from `src/aircraftKind.ts` (ICAO type prefix, then ADS-B `category`).
   Verified in headless Chrome: 125 aircraft, all 7 kinds, 0 console errors.
-- Tests: `cd start && npm test` (41 tests, 40 pass + 1 skipped unless `HEATMAP_SAMPLE=<slice file>`).
+- Tests: `cd start && npm test` (now 65 pass + 1 skipped unless `HEATMAP_SAMPLE=<slice file>`).
   `npm run build` passes.
 
 ## Done: real airplane models (2026-09-26)
