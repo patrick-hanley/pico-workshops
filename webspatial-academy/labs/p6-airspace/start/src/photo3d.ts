@@ -431,10 +431,8 @@ function updateCup(c: Cup, now: number) {
     g.attributes.color.needsUpdate = true
   }
   for (const hex of [...c.planes.keys()]) if (!seen.has(hex)) dropPlane(c, hex)
-  if (seen.size !== c.shown) {
-    c.shown = seen.size
-    c.label.setMeta(seen.size ? `${seen.size} aircraft${groundOn.checked ? '' : ' in flight'}` : 'no aircraft')
-  }
+  c.shown = seen.size
+  c.label.setMeta(`${seen.size ? `${seen.size} aircraft${groundOn.checked ? '' : ' in flight'}` : 'no aircraft'} · ${traffic.localClock(c.airport)}`)
 }
 
 // One camera per cup: each cup is drawn in its own pass, far cups first, so nearer cups' planes win.

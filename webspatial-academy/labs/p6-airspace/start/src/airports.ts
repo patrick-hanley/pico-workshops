@@ -11,12 +11,13 @@ export interface Airport {
   lat: number
   lon: number
   large: boolean   // OurAirports "large_airport"
+  tz: string       // IANA time zone, America/Los_Angeles
 }
 
-type Row = [string, string, string, string, string, number, number, 0 | 1]
+type Row = [string, string, string, string, string, number, number, 0 | 1, string]
 
 export const AIRPORTS: Airport[] = (raw as Row[]).map((r) => ({
-  icao: r[0], iata: r[1], name: r[2], city: r[3], country: r[4], lat: r[5], lon: r[6], large: r[7] === 1,
+  icao: r[0], iata: r[1], name: r[2], city: r[3], country: r[4], lat: r[5], lon: r[6], large: r[7] === 1, tz: r[8],
 }))
 
 const byCode = new Map<string, Airport>()
@@ -69,4 +70,18 @@ export function searchAirports(query: string, limit = 8): Airport[] {
 // "San Francisco International Airport" -> "San Francisco International", for labels.
 export function shortName(a: Airport): string {
   return a.name.replace(/\s+(International\s+)?Airport$/i, (m) => (/International/i.test(m) ? ' International' : '')).trim()
+}
+
+// How far a time zone's wall clock is ahead of UTC at instant `t`, in ms (-25_200_000 for San Francisco in
+// summer). Daylight saving is handled by Intl.
+const zoneFormats = new Map<string, Intl.DateTimeFormat>()
+export function utcOffsetMs(tz: string, t: number): number {
+  let f = zoneFormats.get(tz)
+  if (!f) {
+    f = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' })
+    zoneFormats.set(tz, f)
+  }
+  const p = Object.fromEntries(f.formatToParts(t).map((x) => [x.type, Number(x.value)]))
+  const wall = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second)
+  return wall - Math.floor(t / 1000) * 1000
 }

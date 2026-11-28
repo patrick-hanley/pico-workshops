@@ -2,6 +2,16 @@
 
 Read this first when resuming. The app lives in `start/`; helper scripts in `tools/`.
 
+## Done: line up cups by local time (2026-11-28)
+
+- Replay panel: **Line up the cups by Same moment / Local time**. Local time reads each airport at
+  simTime + (your UTC offset - its UTC offset), so all cups show the same hour on their own clocks. Labels show
+  each airport's local time. Airports now carry an IANA zone (`tools/gen-airports.mjs` adds it from mwgg/Airports).
+- `/history` decodes each downloaded slice for every recorded airport too, so shifted windows don't re-download.
+- Fixed: days whose tar puts the heatmap after the traces (Nov 25) were not found and fell back to the blocked
+  host. `archive.ts` now samples and bisects; index cache is now `<day>.v2.json` (old `<day>.json` unused).
+- Verified: Nov 26 with SFO, LHR, HND; at 5:29 PM local, LHR shows 34 aircraft (2 in Same moment, 1:29 AM there).
+
 ## Done: replay any of the last 14 days (2026-11-27)
 
 - Both pages: Live / Replay panel (`src/trafficControl.ts`): Last 24 hours or a previous day, 1x-1200x, scrub,

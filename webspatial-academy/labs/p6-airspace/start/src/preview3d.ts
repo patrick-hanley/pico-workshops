@@ -254,10 +254,9 @@ function placeFlights(c: Cup, index: number, now: number): Source {
     seen.add(f.hex)
   }
   for (const [hex, pl] of c.planes) if (!seen.has(hex)) { c.group.remove(pl.obj); c.planes.delete(hex) }
-  if (seen.size !== c.shown) {
-    c.shown = seen.size
-    c.label.setMeta(source === 'sample' ? `${seen.size} aircraft (sample)` : seen.size ? `${seen.size} aircraft` : 'no aircraft')
-  }
+  c.shown = seen.size
+  const count = source === 'sample' ? `${seen.size} aircraft (sample)` : seen.size ? `${seen.size} aircraft` : 'no aircraft'
+  c.label.setMeta(traffic && source === 'traffic' ? `${count} · ${traffic.localClock(c.airport)}` : count)
   return source
 }
 

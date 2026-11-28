@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { AIRPORTS, airportByCode, defaultAirportFor, searchAirports, shortName } from './airports.ts'
+import { AIRPORTS, airportByCode, defaultAirportFor, searchAirports, shortName, utcOffsetMs } from './airports.ts'
 
 test('the list is big and well formed', () => {
   assert.ok(AIRPORTS.length > 2000, `${AIRPORTS.length} airports`)
@@ -36,4 +36,15 @@ test('new cups get the Bay Area first, skipping airports already used', () => {
 test('short names drop "Airport"', () => {
   assert.equal(shortName(airportByCode('SFO')!), 'San Francisco International')
   assert.equal(shortName(airportByCode('LHR')!), 'London Heathrow')
+})
+
+test('every airport has a time zone, and offsets follow daylight saving', () => {
+  for (const a of AIRPORTS) assert.ok(a.tz && a.tz.includes('/'), `${a.icao} has a zone`)
+  const H = 3_600_000
+  const winter = Date.UTC(2026, 0, 15, 12), summer = Date.UTC(2026, 6, 15, 12)
+  assert.equal(utcOffsetMs(airportByCode('SFO')!.tz, winter), -8 * H)
+  assert.equal(utcOffsetMs(airportByCode('SFO')!.tz, summer), -7 * H)
+  assert.equal(utcOffsetMs(airportByCode('LHR')!.tz, summer), 1 * H)
+  assert.equal(utcOffsetMs(airportByCode('HND')!.tz, winter), 9 * H)
+  assert.equal(utcOffsetMs(airportByCode('DEL')!.tz, winter), 5.5 * H)
 })

@@ -88,7 +88,11 @@ with the × on its label. Cups and airports are remembered per photo; **Find cup
 - **Live or Replay:** Live shows each airport now. Replay plays a whole day: pick **Last 24 hours** or any of
   the previous 14 days (midnight to midnight, your time zone), at real time up to 1200x (a day in 72 s); the
   speed menu says how long a day takes. Scrub to any time; the thin bar above the slider shows how much of the
-  day has loaded. Both pages remember the mode, day and speed.
+  day has loaded. Both pages remember the mode, day, speed and line-up.
+- **Line up the cups by Same moment or Local time.** Same moment plays every cup at one instant, so at 5 PM in
+  San Francisco London is at 1 AM and nearly empty. Local time plays each cup at the same hour on its own clock
+  (5 PM at SFO, 5 PM at LHR, 5 PM at HND), so every airport's rush hours line up. Each cup's label shows the
+  time on its own clock. Time zones come from `src/data/airports.json` (mwgg/Airports, MIT).
 - **Keys:** space pauses the replay, `H` hides the controls, `T` trails, `G` ground traffic (parked and taxiing
   aircraft, off by default; they pile up in the cup, because that is where the airport is).
 - **Sliders:** plane size, spread (how big each airport's 30 nm circle is in the photo; set automatically so
@@ -113,11 +117,14 @@ with the × on its label. Cups and airports are remembered per photo; **Find cup
   **`GET /history?hours=24&airports=KSFO,KOAK`** returns the recording, one tagged NDJSON line per frame. Without
   `airports`, `/history` still returns SFO only, untagged, for the headset app.
 - **Previous days come from adsb.lol's daily archive on GitHub** (`github.com/adsblol/globe_history_<year>`,
-  one release per UTC day, published 3-4 h after midnight UTC). The first part of each release's tar starts with
-  that day's 48 half-hour heatmap slices; `start/archive.ts` finds them with small range requests (index cached
-  in `recordings/heatmap/archive/`) and downloads only the slices a request needs (~17 MB each, so a whole
-  day is ~800 MB the first time, about two minutes). Each slice is decoded once for all requested airports and
-  cached per airport (~12 MB per airport-day, kept 30 days). The page loads a day in 2-hour chunks and starts
+  one release per UTC day, published 3-4 h after midnight UTC). Each release's tar (two ~2 GB parts) holds that
+  day's 48 half-hour heatmap slices: on some days among the first entries, on others after ~2.6 GB of aircraft
+  traces. `start/archive.ts` reads the first headers, and if the heatmap isn't there, samples the tar at 31
+  points and bisects to where it starts, all with small range requests (~40 MB; index cached in
+  `recordings/heatmap/archive/`) and downloads only the slices a request needs (~17 MB each, so a whole
+  day is ~800 MB the first time, about two minutes). Each slice is decoded once for all requested airports (and
+  every other airport being recorded, so cups lined up by local time don't download it again) and cached per
+  airport (~12 MB per airport-day, kept 30 days). The page loads a day in 2-hour chunks and starts
   playing after the first one. `GET /history?from=<ms>&to=<ms>&step=30&airports=...` takes any window up to 26 h.
 - For today (not archived yet), `/history` tries adsb.lol's live heatmap host (decoded once per slice for all
   requested airports, cached in `recordings/heatmap/`). On 2026-11-27 adsb.lol blocked this machine's network

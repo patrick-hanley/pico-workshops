@@ -10,7 +10,7 @@
 // the newest half hour, which has no slice yet, comes from our own recorder (recorder.ts).
 import { gunzipSync } from 'node:zlib'
 import { execFile } from 'node:child_process'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { decodeHeatmapRegions, sliceOf, sliceUrl } from './src/heatmap.ts'
@@ -18,13 +18,14 @@ import { decodeFrame, encodeFrame, selectFrames, tagLine } from './src/replay.ts
 import { airportByCode, type Airport } from './src/airports.ts'
 import { type ReplayFrame } from './src/types.ts'
 import { archiveSlice } from './archive.ts'
-import { RECORD_DIR, USER_AGENT, readLatest, readRecorded, watchAirports } from './recorder.ts'
+import { RECORD_DIR, USER_AGENT, readLatest, readRecorded, recordedAirports, watchAirports } from './recorder.ts'
 import { addTypes } from './aircraftdb.ts'
 
 const MAX_HOURS = 26 // per request; each hour is two ~17 MB downloads the first time (a day ≈ 800 MB, then cached on disk)
 const CACHE_DIR = join(RECORD_DIR, 'heatmap')
 const PARALLEL = 3
 const MAX_AIRPORTS = 8
+const MAX_DECODE = 16 // airports decoded per downloaded slice (the requested ones plus recorded ones)
 const SFO_ICAO = 'KSFO'
 
 // Region frames for one half-hour slice: from the disk cache, else downloaded (~17 MB) and cached.
@@ -117,6 +118,12 @@ async function loadSlice(day: string, slice: number, airports: Airport[]): Promi
     else missing.push(a)
   }
   if (!missing.length) return out
+  // Decode the slice for the other airports being recorded too, while it's in hand: with cups lined up by
+  // local time, each airport reads a different stretch of UTC, so they reach each slice at different times.
+  for (const icao of recordedAirports()) {
+    const a = airportByCode(icao)
+    if (a && missing.length < MAX_DECODE && !airports.includes(a) && !(await access(cacheFile(key, a.icao)).then(() => true, () => false))) missing.push(a)
+  }
   const jobKey = `${key}:${missing.map((a) => a.icao).sort().join(',')}`
   let job = inflight.get(jobKey)
   if (!job) {
