@@ -69,3 +69,21 @@ test('advance 1 min at 480 kt east moves ≈ 8 nm', () => {
   const q = advance(SFO.lat, SFO.lon, 0, 480, 60)
   near(toLocalMetres(q.lat, q.lon).north / 1852, 8, 0.01)
 })
+
+test('an origin other than SFO centres the diorama on that airport', () => {
+  const JFK = { lat: 40.63945, lon: -73.77932 }
+  const p = toDiorama(JFK.lat, JFK.lon, 0, 6, JFK)
+  near(p.x, 0, 1e-9); near(p.z, 0, 1e-9)
+  // LGA is ~17.6 km north-west of JFK
+  const lga = toDiorama(40.77724, -73.87261, 0, 1, JFK)
+  assert.ok(lga.x < 0 && lga.z < 0, 'north-west')
+  near(Math.hypot(lga.x, lga.z) / MODEL_PER_WORLD, haversineM(JFK.lat, JFK.lon, 40.77724, -73.87261), 400)
+  assert.ok(inRegion(40.77724, -73.87261, JFK))
+  assert.ok(!inRegion(SFO.lat, SFO.lon, JFK))
+})
+
+test('longitude differences wrap across the antimeridian', () => {
+  const origin = { lat: -17.75539, lon: 177.44337 } // Nadi, Fiji
+  const east = toLocalMetres(-17.75539, -179.9, origin).east
+  assert.ok(east > 0 && east < 300_000, `east ${east}`)
+})

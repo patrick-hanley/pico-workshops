@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { type Flight, type ReplayFrame } from './types.ts'
-import { encodeFrame, decodeFrame, selectFrames, frameIndexAt, lerpAngle, flightsAt } from './replay.ts'
+import { encodeFrame, decodeFrame, selectFrames, frameIndexAt, lerpAngle, flightsAt, encodeTaggedFrame, decodeTaggedFrame, tagLine } from './replay.ts'
 
 const plane = (over: Partial<Flight> = {}): Flight => ({
   hex: 'abc123', callsign: 'UAL1', type: 'B738', lat: 37.6, lon: -122.4, altFt: 5000,
@@ -74,4 +74,14 @@ test('flightsAt does not blend across a recording gap', () => {
     { t: 600_000, flights: [plane({ lat: 38.0 })] },
   ]
   assert.equal(flightsAt(frames, 300_000)[0].lat, 37.0)
+})
+
+test('tagged frames carry their airport; untagged lines read as SFO', () => {
+  const frame = { t: 5, flights: [] }
+  const line = encodeTaggedFrame('KOAK', frame)
+  assert.deepEqual(decodeTaggedFrame(line), { airport: 'KOAK', frame })
+  assert.equal(tagLine('EGLL', encodeFrame(frame)), encodeTaggedFrame('EGLL', frame))
+  assert.equal(decodeTaggedFrame(encodeFrame(frame))?.airport, 'KSFO')
+  assert.deepEqual(decodeFrame(line), frame, 'the plain decoder ignores the tag')
+  assert.equal(decodeTaggedFrame('nope'), null)
 })

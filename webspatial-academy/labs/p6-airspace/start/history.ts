@@ -1,5 +1,9 @@
 // GET /history?hours=3&step=10&ground=0 -> the last `hours` of SFO traffic as NDJSON, one packed frame
 // (src/replay.ts encodeFrame) per line, oldest first, at most one frame per `step` seconds.
+// GET /history?...&airports=KSFO,KOAK -> the same for each airport (IATA or ICAO codes), every line tagged
+// with the airport's ICAO code (src/replay.ts encodeTaggedFrame), one airport after another.
+// Asking for an airport also tells the recorder (recorder.ts) to record it from now on, so the newest
+// stretch, and everything when adsb.lol's history host is unreachable, comes from our own recordings.
 // Older traffic comes from adsb.lol's half-hour heatmap slices (published ~2 min after each half hour);
 // the newest half hour, which has no slice yet, comes from our own recorder (recorder.ts).
 import { gunzipSync } from 'node:zlib'
@@ -7,21 +11,30 @@ import { execFile } from 'node:child_process'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { decodeHeatmap, sliceOf, sliceUrl } from './src/heatmap.ts'
-import { decodeFrame, encodeFrame, selectFrames } from './src/replay.ts'
+import { decodeHeatmapRegions, sliceOf, sliceUrl } from './src/heatmap.ts'
+import { decodeFrame, encodeFrame, selectFrames, tagLine } from './src/replay.ts'
+import { airportByCode, type Airport } from './src/airports.ts'
 import { type ReplayFrame } from './src/types.ts'
-import { RECORD_DIR, USER_AGENT, readRecorded } from './recorder.ts'
+import { RECORD_DIR, USER_AGENT, readRecorded, watchAirports } from './recorder.ts'
 import { addTypes } from './aircraftdb.ts'
 
 const MAX_HOURS = 24 // each hour is two ~17 MB downloads the first time (24 h ≈ 800 MB, then cached on disk)
 const CACHE_DIR = join(RECORD_DIR, 'heatmap')
 const PARALLEL = 3
+const MAX_AIRPORTS = 8
+const SFO_ICAO = 'KSFO'
 
 // Region frames for one half-hour slice: from the disk cache, else downloaded (~17 MB) and cached.
 // Returns null when the slice isn't published (yet).
 // adsb.lol's main host answers 403 to Node's TLS handshake (any user agent) but serves curl fine
 // (seen 2026-11-14; api.adsb.lol, used for the live feed, is unaffected). So when fetch is refused we
 // download the slice with curl, which ships with macOS and Windows 10+. Returns null on 404.
+// adsb.lol can block a whole network from its history host ("access blocked", seen 2026-11-28). Then every
+// slice fails the same way; stop asking for a while instead of paying a slow failure per slice.
+const BLOCK_BACKOFF_MS = 30 * 60_000
+let blockedUntil = 0
+let blockedReason = ''
+
 async function curlDownload(url: string, tmp: string): Promise<Uint8Array | null> {
   const code = await new Promise<string>((resolve, reject) => {
     execFile('curl', ['-sS', '-m', '180', '-A', USER_AGENT, '-o', tmp, '-w', '%{http_code}', url], (err, stdout, stderr) =>
@@ -29,6 +42,13 @@ async function curlDownload(url: string, tmp: string): Promise<Uint8Array | null
   })
   try {
     if (code === '404' || code === '502') return null // 502: the newest slice is not published yet (seen 2026-11-14)
+    if (code === '403') {
+      const body = await readFile(tmp, 'utf8').catch(() => '')
+      if (/access blocked/i.test(body)) {
+        blockedUntil = Date.now() + BLOCK_BACKOFF_MS
+        blockedReason = 'adsb.lol blocks this network from its history archive; replay uses local recordings only'
+      }
+    }
     if (code !== '200') throw new Error(`HTTP ${code} (curl)`)
     return new Uint8Array(await readFile(tmp))
   } finally {
@@ -36,69 +56,113 @@ async function curlDownload(url: string, tmp: string): Promise<Uint8Array | null
   }
 }
 
-const inflight = new Map<string, Promise<ReplayFrame[] | null>>()
-function loadSlice(day: string, slice: number): Promise<ReplayFrame[] | null> {
-  const key = `${day}-${String(slice).padStart(2, '0')}`
-  const cached = inflight.get(key)
-  if (cached) return cached
-  const job = (async () => {
-    const file = join(CACHE_DIR, `${key}.v2.ndjson`) // v2: ground traffic held between reports
-    const text = await readFile(file, 'utf8').catch(() => null)
-    if (text !== null) return text.split('\n').flatMap((l) => (l ? [decodeFrame(l)!] : [])).filter(Boolean)
-    await mkdir(CACHE_DIR, { recursive: true })
-    const url = sliceUrl(day, slice)
-    const res = await fetch(url, { signal: AbortSignal.timeout(60_000), headers: { 'user-agent': USER_AGENT } })
-    let bytes: Uint8Array | null
-    if (res.status === 404) return null
-    else if (res.status === 403) bytes = await curlDownload(url, join(CACHE_DIR, `${key}.part`)).catch((e) => { throw new Error(`heatmap ${key}: ${e.message}`) })
-    else if (!res.ok) throw new Error(`heatmap ${key}: HTTP ${res.status}`)
-    else bytes = new Uint8Array(await res.arrayBuffer())
-    if (!bytes) return null
-    if (bytes[0] === 0x1f && bytes[1] === 0x8b) bytes = gunzipSync(bytes)
-    const frames = decodeHeatmap(bytes)
-    await mkdir(CACHE_DIR, { recursive: true })
-    await writeFile(file, frames.map(encodeFrame).join('\n'))
-    return frames
-  })()
-  inflight.set(key, job)
-  job.catch(() => {}).then((r) => { if (!r) inflight.delete(key) }) // retry missing/failed slices later
-  return job
+// Cache file per slice and airport. SFO keeps the original v2 name so existing caches stay valid.
+const cacheFile = (key: string, icao: string) => join(CACHE_DIR, icao === SFO_ICAO ? `${key}.v2.ndjson` : `${key}.${icao}.v3.ndjson`)
+
+async function readCached(key: string, icao: string): Promise<ReplayFrame[] | null> {
+  const text = await readFile(cacheFile(key, icao), 'utf8').catch(() => null)
+  if (text === null) return null
+  return text.split('\n').flatMap((l) => { const f = l ? decodeFrame(l) : null; return f ? [f] : [] })
 }
 
-export async function readHistory(hours: number, stepSec: number, includeGround: boolean) {
+// Downloads one ~17 MB slice and decodes it for every airport in `missing` in one pass, caching each.
+// Returns null when the slice isn't published (yet).
+async function downloadAndDecode(day: string, slice: number, key: string, missing: Airport[]): Promise<Record<string, ReplayFrame[]> | null> {
+  if (Date.now() < blockedUntil) throw new Error(blockedReason)
+  await mkdir(CACHE_DIR, { recursive: true })
+  const url = sliceUrl(day, slice)
+  const res = await fetch(url, { signal: AbortSignal.timeout(60_000), headers: { 'user-agent': USER_AGENT } })
+  let bytes: Uint8Array | null
+  if (res.status === 404) return null
+  else if (res.status === 403) bytes = await curlDownload(url, join(CACHE_DIR, `${key}.${missing.map((a) => a.icao).join('-')}.part`)).catch((e) => { throw new Error(`heatmap ${key}: ${e.message}`) })
+  else if (!res.ok) throw new Error(`heatmap ${key}: HTTP ${res.status}`)
+  else bytes = new Uint8Array(await res.arrayBuffer())
+  if (!bytes) return null
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b) bytes = gunzipSync(bytes)
+  const decoded = decodeHeatmapRegions(bytes, Object.fromEntries(missing.map((a) => [a.icao, a])))
+  await mkdir(CACHE_DIR, { recursive: true })
+  for (const a of missing) await writeFile(cacheFile(key, a.icao), decoded[a.icao].map(encodeFrame).join('\n'))
+  return decoded
+}
+
+// Region frames for one half-hour slice, per airport: from the disk cache, else downloaded once for all
+// airports that miss it. An airport maps to null when the slice isn't published (yet).
+const inflight = new Map<string, Promise<Record<string, ReplayFrame[]> | null>>()
+async function loadSlice(day: string, slice: number, airports: Airport[]): Promise<Record<string, ReplayFrame[] | null>> {
+  const key = `${day}-${String(slice).padStart(2, '0')}`
+  const out: Record<string, ReplayFrame[] | null> = {}
+  const missing: Airport[] = []
+  for (const a of airports) {
+    const cached = await readCached(key, a.icao)
+    if (cached) out[a.icao] = cached
+    else missing.push(a)
+  }
+  if (!missing.length) return out
+  const jobKey = `${key}:${missing.map((a) => a.icao).sort().join(',')}`
+  let job = inflight.get(jobKey)
+  if (!job) {
+    job = downloadAndDecode(day, slice, key, missing)
+    inflight.set(jobKey, job)
+    job.catch(() => {}).finally(() => inflight.delete(jobKey)) // done: later calls read the disk cache
+  }
+  const got = await job
+  for (const a of missing) out[a.icao] = got?.[a.icao] ?? null
+  return out
+}
+
+export async function readHistory(hours: number, stepSec: number, includeGround: boolean, airports: Airport[] = [airportByCode(SFO_ICAO)!]) {
   const to = Date.now()
   const from = to - Math.min(Math.max(hours, 0), MAX_HOURS) * 3_600_000
   const slices: { day: string; slice: number; start: number; end: number }[] = []
   for (let t = sliceOf(from).start; t < to; t += 1_800_000) slices.push(sliceOf(t))
 
-  const results: (ReplayFrame[] | null)[] = new Array(slices.length).fill(null)
+  const results: Record<string, ReplayFrame[] | null>[] = new Array(slices.length).fill(null).map(() => ({}))
   const errors: string[] = []
   let next = 0
   await Promise.all(Array.from({ length: PARALLEL }, async () => {
     while (next < slices.length) {
       const i = next++
       try {
-        results[i] = await loadSlice(slices[i].day, slices[i].slice)
+        results[i] = await loadSlice(slices[i].day, slices[i].slice, airports)
       } catch (err) {
         errors.push(err instanceof Error ? err.message : String(err))
       }
     }
   }))
 
-  // Heatmap covers up to the end of the last published slice; the recorder fills in after that.
+  const perAirport: { icao: string; lines: string[] }[] = []
   let heatmapEnd = from
-  const frames: ReplayFrame[] = []
-  slices.forEach((s, i) => {
-    const r = results[i]
-    if (!r) return
-    frames.push(...r)
-    heatmapEnd = Math.max(heatmapEnd, s.end)
-  })
-  frames.push(...(await readRecorded(Math.max(from, heatmapEnd), to)))
+  for (const ap of airports) {
+    // Heatmap covers up to the end of the last published slice; for SFO the recorder fills in after that.
+    let end = from
+    const frames: ReplayFrame[] = []
+    slices.forEach((s, i) => {
+      const r = results[i][ap.icao]
+      if (!r) return
+      frames.push(...r)
+      end = Math.max(end, s.end)
+    })
+    frames.push(...(await readRecorded(Math.max(from, end), to, ap.icao)))
+    heatmapEnd = Math.max(heatmapEnd, end)
+    const picked = await addTypes(selectFrames(frames, from, to, Math.max(stepSec, 1) * 1000)) // heatmap frames have no aircraft type
+    perAirport.push({ icao: ap.icao, lines: picked.map((f) => (includeGround ? f : { t: f.t, flights: f.flights.filter((a) => !a.onGround) })).map((f) => encodeFrame(f)) })
+  }
+  return { perAirport, lines: perAirport[0]?.lines ?? [], heatmapEnd, errors }
+}
 
-  const picked = await addTypes(selectFrames(frames, from, to, Math.max(stepSec, 1) * 1000)) // heatmap frames have no aircraft type
-  const lines = picked.map((f) => encodeFrame(includeGround ? f : { t: f.t, flights: f.flights.filter((a) => !a.onGround) }))
-  return { lines, heatmapEnd, errors }
+// "SFO,koak" -> airports, or a message saying what is wrong.
+export function parseAirports(param: string | null): Airport[] | string {
+  if (param === null) return [airportByCode(SFO_ICAO)!]
+  const codes = [...new Set(param.split(',').map((c) => c.trim().toUpperCase()).filter(Boolean))]
+  if (!codes.length) return 'airports must list at least one IATA or ICAO code'
+  if (codes.length > MAX_AIRPORTS) return `at most ${MAX_AIRPORTS} airports at a time`
+  const out: Airport[] = []
+  for (const c of codes) {
+    const a = airportByCode(c)
+    if (!a) return `unknown airport code: ${c}`
+    if (!out.includes(a)) out.push(a)
+  }
+  return out
 }
 
 export async function historyMiddleware(req: IncomingMessage, res: ServerResponse) {
@@ -110,12 +174,21 @@ export async function historyMiddleware(req: IncomingMessage, res: ServerRespons
     res.end(`hours (0-${MAX_HOURS}) and step (seconds) must be positive numbers`)
     return
   }
+  const airports = parseAirports(q.get('airports'))
+  if (typeof airports === 'string') {
+    res.statusCode = 400
+    res.end(airports)
+    return
+  }
+  const tagged = q.has('airports')
+  watchAirports(airports.map((a) => a.icao))
   try {
-    const { lines, heatmapEnd, errors } = await readHistory(hours, step, q.get('ground') === '1')
+    const { perAirport, heatmapEnd, errors } = await readHistory(hours, step, q.get('ground') === '1', airports)
+    const lines = tagged ? perAirport.flatMap((p) => p.lines.map((l) => tagLine(p.icao, l))) : perAirport[0].lines
     res.setHeader('content-type', 'application/x-ndjson')
     res.setHeader('cache-control', 'no-store')
     res.setHeader('x-heatmap-end', String(heatmapEnd))
-    if (errors.length) res.setHeader('x-history-errors', errors.join('; ').slice(0, 500))
+    if (errors.length) res.setHeader('x-history-errors', [...new Set(errors)].join('; ').slice(0, 500))
     res.end(lines.join('\n'))
   } catch (err) {
     res.statusCode = 502

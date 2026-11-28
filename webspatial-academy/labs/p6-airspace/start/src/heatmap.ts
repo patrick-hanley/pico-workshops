@@ -1,4 +1,5 @@
-// Decodes adsb.lol (readsb/tar1090) heatmap slices into replay frames for the SFO region.
+// Decodes adsb.lol (readsb/tar1090) heatmap slices into replay frames for one or more airport regions
+// (30 nm around each; SFO by default).
 // A slice is https://adsb.lol/globe_history/YYYY/MM/DD/heatmap/NN.bin.ttf: 30 min of every aircraft on
 // Earth, one snapshot per 10 s. Format (readsb globe_index.c handleHeatmap), 16-byte little-endian records
 // {int32 hex, int32 lat, int32 lon, int16 alt, int16 gs}:
@@ -9,7 +10,7 @@
 // The heatmap has no track, vertical rate or aircraft type: track and rate are derived from successive
 // positions; type stays unknown.
 import { type Flight, type ReplayFrame } from './types.ts'
-import { inRegion, toLocalMetres } from './geo.ts'
+import { REGION_RADIUS_M, SFO, inRegion, toLocalMetres, type LatLon } from './geo.ts'
 
 const MARKER = 0x0e7f7c9d
 const CALLSIGN_BIT = 1 << 30
@@ -31,19 +32,27 @@ export function sliceUrl(day: string, slice: number): string {
 }
 
 function bearingDeg(from: { lat: number; lon: number }, to: { lat: number; lon: number }): { deg: number; dist: number } {
-  const a = toLocalMetres(from.lat, from.lon)
-  const b = toLocalMetres(to.lat, to.lon)
-  const de = b.east - a.east
-  const dn = b.north - a.north
+  const { east: de, north: dn } = toLocalMetres(to.lat, to.lon, from) // local projection: right at any latitude
   return { deg: ((Math.atan2(de, dn) * 180) / Math.PI + 360) % 360, dist: Math.hypot(de, dn) }
 }
 
-// `bytes` must already be gunzipped. Returns frames in time order, region only.
+// `bytes` must already be gunzipped. Returns SFO-region frames in time order.
 export function decodeHeatmap(bytes: Uint8Array): ReplayFrame[] {
+  return decodeHeatmapRegions(bytes, { SFO })['SFO']
+}
+
+type RawPos = { t: number; hex: string; lat: number; lon: number; altFt: number; onGround: boolean; gs: number }
+
+// One pass over a slice for several regions at once (a slice is ~17 MB; decode it once, not per airport).
+// `regions` maps any key (we use ICAO codes) to the region centre; each gets its own frames.
+export function decodeHeatmapRegions(bytes: Uint8Array, regions: Record<string, LatLon>): Record<string, ReplayFrame[]> {
+  const keys = Object.keys(regions)
+  // Cheap prefilter: 30 nm is at most ~0.5 deg of latitude; longitude is checked exactly by inRegion.
+  const LAT_PAD = (REGION_RADIUS_M / 6_371_000) * (180 / Math.PI) + 0.01
+  const raws: Record<string, RawPos[]> = Object.fromEntries(keys.map((k) => [k, []]))
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   const n = Math.floor(bytes.byteLength / 16)
   const callsigns = new Map<string, string>()
-  const raw: { t: number; hex: string; lat: number; lon: number; altFt: number; onGround: boolean; gs: number }[] = []
   let t: number | null = null
   const text = new TextDecoder('latin1')
 
@@ -66,13 +75,23 @@ export function decodeHeatmap(bytes: Uint8Array): ReplayFrame[] {
     }
     const la = lat / 1e6
     const lo = lon / 1e6
-    if (!inRegion(la, lo)) continue
-    const alt = dv.getInt16(o + 12, true)
-    if (alt === -124) continue // unknown altitude: can't place it in 3D
-    const gs = dv.getInt16(o + 14, true)
-    raw.push({ t, hex, lat: la, lon: lo, altFt: alt === -123 ? 0 : Math.max(0, alt * 25), onGround: alt === -123, gs: gs === -1 ? 0 : gs / 10 })
+    let pos: RawPos | null = null
+    for (const key of keys) {
+      const c = regions[key]
+      if (Math.abs(la - c.lat) > LAT_PAD || !inRegion(la, lo, c)) continue
+      if (!pos) {
+        const alt = dv.getInt16(o + 12, true)
+        if (alt === -124) break // unknown altitude: can't place it in 3D
+        const gs = dv.getInt16(o + 14, true)
+        pos = { t, hex, lat: la, lon: lo, altFt: alt === -123 ? 0 : Math.max(0, alt * 25), onGround: alt === -123, gs: gs === -1 ? 0 : gs / 10 }
+      }
+      raws[key].push(pos)
+    }
   }
+  return Object.fromEntries(keys.map((k) => [k, buildFrames(raws[k], callsigns)]))
+}
 
+function buildFrames(raw: RawPos[], callsigns: Map<string, string>): ReplayFrame[] {
   raw.sort((a, b) => a.t - b.t)
   const prev = new Map<string, { t: number; lat: number; lon: number; altFt: number; track: number; rate: number }>()
   const frames = new Map<number, Flight[]>()

@@ -25,6 +25,32 @@ export function decodeFrame(line: string): ReplayFrame | null {
   } catch {
     return null
   }
+  return frameFromJson(raw)
+}
+
+// Multi-airport history (GET /history?airports=...) tags each line with the airport's ICAO code:
+// {"ap":"KOAK","t":...,"f":[...]}. Untagged lines decode as SFO's.
+export function encodeTaggedFrame(airport: string, frame: ReplayFrame): string {
+  return tagLine(airport, encodeFrame(frame))
+}
+
+// Tags an already encoded frame line.
+export const tagLine = (airport: string, line: string) => `{"ap":${JSON.stringify(airport)},${line.slice(1)}`
+
+export function decodeTaggedFrame(line: string): { airport: string; frame: ReplayFrame } | null {
+  let raw: unknown
+  try {
+    raw = JSON.parse(line)
+  } catch {
+    return null
+  }
+  const frame = frameFromJson(raw)
+  if (!frame) return null
+  const ap = (raw as { ap?: unknown }).ap
+  return { airport: typeof ap === 'string' ? ap : 'KSFO', frame }
+}
+
+function frameFromJson(raw: unknown): ReplayFrame | null {
   const o = raw as { t?: unknown; f?: unknown }
   if (!o || typeof o.t !== 'number' || !Array.isArray(o.f)) return null
   const flights: Flight[] = []

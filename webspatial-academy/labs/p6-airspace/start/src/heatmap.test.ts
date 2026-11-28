@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
-import { decodeHeatmap, holdGroundTraffic, sliceOf, sliceUrl } from './heatmap.ts'
+import { decodeHeatmap, decodeHeatmapRegions, holdGroundTraffic, sliceOf, sliceUrl } from './heatmap.ts'
 import { type Flight } from './types.ts'
 import { inRegion } from './geo.ts'
 
@@ -59,6 +59,33 @@ test('decodeHeatmap decodes markers, callsigns, positions and derives track and 
   assert.equal(a0.groundSpeedKt, 250)
   assert.ok(Math.abs(a1.trackDeg - 90) < 1, `track ${a1.trackDeg}`)
   assert.ok(a1.verticalRateFpm > 0, 'climbing')
+})
+
+test('decodeHeatmapRegions splits one slice between airports and gets headings right far from SFO', () => {
+  const t0 = Date.parse('2026-09-25T02:30:00Z')
+  const parts = [
+    marker(t0),
+    record(0x000001, 37_600_000, -122_400_000, 200, 2500), // near SFO (and within 30 nm of OAK)
+    record(0x000002, 51_470_000, -460_000, 120, 2000), // at Heathrow
+    record(0x000003, 10_000_000, 10_000_000, 400, 3000), // nowhere
+    marker(t0 + 10_000),
+    record(0x000001, 37_600_000, -122_390_000, 204, 2500),
+    record(0x000002, 51_470_000, -440_000, 124, 2000), // ~1.4 km due east at 51.5 N
+  ]
+  const bytes = new Uint8Array(parts.length * 16)
+  parts.forEach((p, i) => bytes.set(p, i * 16))
+  const out = decodeHeatmapRegions(bytes, {
+    KSFO: { lat: 37.619806, lon: -122.374821 },
+    KOAK: { lat: 37.72008, lon: -122.22118 },
+    EGLL: { lat: 51.47075, lon: -0.45991 },
+  })
+  const hexes = (k: string) => [...new Set(out[k].flatMap((f) => f.flights.map((a) => a.hex)))]
+  assert.deepEqual(hexes('KSFO'), ['000001'])
+  assert.deepEqual(hexes('KOAK'), ['000001'], 'an aircraft can belong to two nearby airports')
+  assert.deepEqual(hexes('EGLL'), ['000002'])
+  const lhr = out.EGLL[1].flights[0]
+  assert.ok(Math.abs(lhr.trackDeg - 90) < 1, `track at LHR ${lhr.trackDeg}`)
+  assert.equal(lhr.altFt, 124 * 25)
 })
 
 // The real slice saved during research (15 MB); skipped when it is not on this machine.

@@ -1,9 +1,10 @@
 // adsb.lol v2 -> Flight[]. Pure: no React, no DOM, no JSON imports (unit-tested in flights.test.ts).
 import { type Flight, type FlightSnapshot } from './types.ts'
-import { SFO, REGION_RADIUS_NM, advance, inRegion } from './geo.ts'
+import { SFO, REGION_RADIUS_NM, advance, inRegion, type LatLon } from './geo.ts'
 
 // Through the Vite dev-server proxy (api.adsb.lol sends no CORS header).
-export const LIVE_URL = `/adsb/v2/point/${SFO.lat}/${SFO.lon}/${REGION_RADIUS_NM}`
+export const liveUrl = (origin: LatLon) => `/adsb/v2/point/${origin.lat}/${origin.lon}/${REGION_RADIUS_NM}`
+export const LIVE_URL = liveUrl(SFO)
 
 const FETCH_TIMEOUT_MS = 8000
 const MAX_EXTRAPOLATE_SEC = 30
@@ -19,13 +20,13 @@ const str = (v: unknown): string | undefined => {
   return s.length ? s : undefined
 }
 
-function normalizeOne(a: Raw): Flight | null {
+function normalizeOne(a: Raw, origin: LatLon): Flight | null {
   const hex = str(a.hex)?.toLowerCase()
   const lat = num(a.lat)
   const lon = num(a.lon)
   if (!hex || lat === undefined || lon === undefined) return null
   if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return null
-  if (!inRegion(lat, lon)) return null
+  if (!inRegion(lat, lon, origin)) return null
 
   const onGround = a.alt_baro === 'ground'
   const altFt = onGround ? 0 : Math.max(0, num(a.alt_baro) ?? num(a.alt_geom) ?? 0)
@@ -45,14 +46,14 @@ function normalizeOne(a: Raw): Flight | null {
   }
 }
 
-export function normalizeAdsb(json: unknown): Flight[] {
+export function normalizeAdsb(json: unknown, origin: LatLon = SFO): Flight[] {
   if (!json || typeof json !== 'object') return []
   const ac = (json as { ac?: unknown }).ac
   if (!Array.isArray(ac)) return []
   const byHex = new Map<string, Flight>()
   for (const a of ac) {
     if (!a || typeof a !== 'object') continue
-    const f = normalizeOne(a as Raw)
+    const f = normalizeOne(a as Raw, origin)
     if (f && !byHex.has(f.hex)) byHex.set(f.hex, f)
   }
   return [...byHex.values()]
@@ -67,12 +68,12 @@ export function extrapolate(f: Flight, dtSec: number): Flight {
   return { ...f, lat, lon, altFt }
 }
 
-export async function fetchLiveFlights(signal?: AbortSignal, fetchImpl: typeof fetch = fetch): Promise<Flight[]> {
+export async function fetchLiveFlights(signal?: AbortSignal, fetchImpl: typeof fetch = fetch, origin: LatLon = SFO): Promise<Flight[]> {
   const timeout = AbortSignal.timeout(FETCH_TIMEOUT_MS)
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout
-  const res = await fetchImpl(LIVE_URL, { signal: combined, headers: { accept: 'application/json' } })
+  const res = await fetchImpl(liveUrl(origin), { signal: combined, headers: { accept: 'application/json' } })
   if (!res.ok) throw new Error(`adsb.lol HTTP ${res.status}`)
-  const flights = normalizeAdsb(await res.json())
+  const flights = normalizeAdsb(await res.json(), origin)
   if (flights.length === 0) throw new Error('adsb.lol returned no valid aircraft')
   return flights
 }

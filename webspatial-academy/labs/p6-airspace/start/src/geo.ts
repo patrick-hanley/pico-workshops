@@ -1,5 +1,6 @@
-// Maps the SFO region onto a tabletop diorama. Pure functions, unit-tested in geo.test.ts.
-// Diorama frame (before dioramaScale): metres, origin at the SFO reference point on the table,
+// Maps an airport's region (SFO unless an origin is given) onto a tabletop diorama. Pure functions,
+// unit-tested in geo.test.ts.
+// Diorama frame (before dioramaScale): metres, origin at the airport reference point on the table,
 // x = east, y = up, z = south (so north points away from the viewer).
 
 export const SFO = { lat: 37.619806, lon: -122.374821 }  // FAA reference point, 13 ft
@@ -15,18 +16,21 @@ const EARTH_R = 6_371_000
 const FT = 0.3048
 
 export interface Vec3 { x: number; y: number; z: number }
+export interface LatLon { lat: number; lon: number }
 
-// Local east/north offset in real metres (equirectangular; error < 0.1% over 60 nm).
-export function toLocalMetres(lat: number, lon: number): { east: number; north: number } {
+// Local east/north offset from `origin` in real metres (equirectangular; error < 0.1% over 60 nm).
+// Longitude differences wrap, so an origin near the antimeridian still works.
+export function toLocalMetres(lat: number, lon: number, origin: LatLon = SFO): { east: number; north: number } {
   const rad = Math.PI / 180
-  const east = (lon - SFO.lon) * rad * EARTH_R * Math.cos(SFO.lat * rad)
-  const north = (lat - SFO.lat) * rad * EARTH_R
+  const dLon = ((((lon - origin.lon) % 360) + 540) % 360) - 180
+  const east = dLon * rad * EARTH_R * Math.cos(origin.lat * rad)
+  const north = (lat - origin.lat) * rad * EARTH_R
   return { east, north }
 }
 
-// Diorama position in metres at dioramaScale 1.
-export function toDiorama(lat: number, lon: number, altFt: number, altitudeExaggeration: number): Vec3 {
-  const { east, north } = toLocalMetres(lat, lon)
+// Diorama position in metres at dioramaScale 1, centred on `origin`.
+export function toDiorama(lat: number, lon: number, altFt: number, altitudeExaggeration: number, origin: LatLon = SFO): Vec3 {
+  const { east, north } = toLocalMetres(lat, lon, origin)
   return {
     x: east * MODEL_PER_WORLD,
     y: altFt * FT * MODEL_PER_WORLD * altitudeExaggeration,
@@ -40,8 +44,8 @@ export function trackToYaw(trackDeg: number): number {
   return -(trackDeg * Math.PI) / 180
 }
 
-export function inRegion(lat: number, lon: number): boolean {
-  const { east, north } = toLocalMetres(lat, lon)
+export function inRegion(lat: number, lon: number, origin: LatLon = SFO): boolean {
+  const { east, north } = toLocalMetres(lat, lon, origin)
   return Math.hypot(east, north) <= REGION_RADIUS_M
 }
 
