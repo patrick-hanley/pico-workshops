@@ -1,98 +1,77 @@
-# p6 · SFO Airspace
+# Airspace in your cups
 
-Live and replayed air traffic within 30 nm of SFO as a tabletop diorama: a WebSpatial **volume**
-(0.4 m cube, shrinkable to a 15 cm coffee-cup footprint) opened from a flat control window.
+Take a photo of your coffee cups and each one becomes an airport, with that airport's real air traffic
+flying over it as 3D aircraft, in its airline's colours, at its real relative size. Watch it live, or
+replay any of the last 14 days at up to 1200x.
 
-```
-start/   the app    npm run dev:xr -> http://localhost:5306/   (emulator)   npm run dev (desktop only)
-```
+![Three cups seen from above, each an airport: Tokyo Haneda, San Francisco and London Heathrow at 5 PM local time, with aircraft and their trails flying over each cup](docs/media/cups-hero.gif)
 
-## Run it in the PICO emulator (Apple Silicon Mac or x86 Windows)
-
-From the kit root (`webspatial-academy/`), with the emulator set up (`setup/SETUP.md` steps 10–13):
+Cups and their rims are found for you: drop in a photo and the airports appear. Click a code under a cup
+to change its airport (any of ~3,200 commercial airports). This lab started as a WebSpatial headset
+diorama of San Francisco's airspace; that app is still here, [below](#the-headset-diorama).
 
 ```bash
-pico-cli emulator start
-cd labs/p6-airspace/start
-npm run dev:xr                 # keep running; also records traffic for replay
-# second terminal, kit root:
-node setup/launch.mjs 6        # adb reverse tcp:5306 + opens http://localhost:5306/ in the emulator
+cd webspatial-academy/labs/p6-airspace/start
+npm run dev          # then open one of these:
 ```
 
-In the emulator's browser: click the **monitor icon left of the star**, then **Install**. In the
-installed app, press **Open 3D diorama**. Give the volume up to 60 s on a cold launch; if it stays
-flat, close and reopen the app once.
-
-## What's in it
-
-| Feature | Where |
+| Page | What it shows |
 |---|---|
-| Live feed: adsb.lol via the Vite proxy, 5 s polls, keeps last live data on errors, backs off on 429 | `src/flights.ts`, `src/useFlightFeed.ts`, `vite.config.ts` |
-| Control window: size (15–40 cm), aircraft size, altitude exaggeration, ground traffic, flight list | `src/ControlPanel.tsx` |
-| Diorama volume: `<Reality>` ground, shoreline, runways, per-type aircraft models (rotation in **degrees**) | `src/AirspaceScene.tsx`, `src/aircraft3d.ts`, `public/models/` |
-| Aircraft kinds (ICAO type, then ADS-B category) and flat-map silhouettes | `src/aircraftKind.ts`, `src/silhouettes.ts` |
-| Model generator, bounds check, page checker | `tools/` |
-| Flat map (desktop fallback and preview) | `src/FlatMap.tsx` |
-| Window-to-volume sync (`BroadcastChannel`) | `src/bus.ts` |
-| Replay 1–6 h at 1–300×: adsb.lol heatmap history + local recorder | `src/useReplay.ts`, `src/replay.ts`, `src/heatmap.ts`, `history.ts`, `recorder.ts` |
+| http://localhost:5306/photo.html | Your photo, one airport per cup |
+| http://localhost:5306/preview.html | Teacups on a wooden table, one airport per cup, no photo needed |
+| http://localhost:5306/ | The WebSpatial headset app (SFO), for the PICO emulator |
 
-## Commands (in `start/`)
+## Same moment, or the same hour everywhere
 
-- `npm test`: unit tests (Node's built-in runner)
-- `npm run build`: typecheck + production build
-- `npm run record`: record traffic without the app (one recorder per machine; `caffeinate -i npm run record` on a laptop)
+Replay can line the cups up two ways. **Same moment** plays every cup at one instant: at 5:09 PM in San
+Francisco it is 1:09 AM in London, and Heathrow's cup is nearly empty. **Local time** plays each cup at the
+same hour on its own clock, so every airport's evening rush plays together. Each cup's label shows the time
+on its own clock.
 
-Recordings live in `start/recordings/` (git-ignored, pruned after 3 days). Data: adsb.lol (ODbL);
-shoreline: Natural Earth.
+| Same moment: LHR at 1:09 AM, 3 aircraft | Local time: LHR at 5:09 PM, 34 aircraft |
+|---|---|
+| ![The same three cups at one instant: Heathrow's cup, at 1:09 AM local time, has almost no traffic](docs/media/line-up-same-moment.jpg) | ![The three cups lined up by local time: Heathrow's cup at 5:09 PM is busy](docs/media/line-up-local-time.jpg) |
 
-## Verified vs not
+Each airport then reads its own stretch of the day, shifted by the difference between its time zone and yours
+(daylight saving included). Time zones come from `src/data/airports.json`.
 
-Verified on an Intel Mac (web-only track): unit tests, build, live/offline/replay behaviour in headless
-Chrome, and the 3D geometry numerically (everything stays inside the 0.4 m volume at all settings).
-**Not yet seen rendered in the PICO emulator**: the first emulator run is the real test of the 3D view.
+## Teacups on a table
 
-## Home scene (coffee cup)
+No photo needed: `preview.html` sets 1 to 8 teacups on a table, each with its airport's traffic flying around
+and over it. Orbit with the mouse; click the code in front of a saucer to change its airport.
 
-In the control window tick **Home scene: SFO is a coffee cup on the table**. The volume swaps the map
-for a wooden table with a photoreal teacup standing in for SFO; the same live or replayed traffic
-flies around and over it (arrivals descend toward the cup, departures climb out of it). Ground traffic
-is hidden, "ground level" is the coffee surface, and aircraft keep their own materials (selected one
-turns white). Code: `src/HomeScene.tsx`, shared aircraft in `src/AircraftEntity.tsx`.
+![San Francisco, London Heathrow and Tokyo Haneda as three teacups on a wooden table, aircraft circling each at 5 PM local time](docs/media/table-preview.gif)
 
-### Presentation preview: teacups on a table (no emulator)
+- **Cups:** **Add a cup** in the side panel (up to 8); click the code in front of a saucer to pick another
+  airport (search by code, city or name), or remove the cup with its ×. Your cups are remembered.
+- **Keys:** drag to orbit and scroll to zoom, space plays or pauses the replay, `O` starts or stops the slow
+  turn, `H` hides the controls.
+- **Options:** `?airports=SFO,OAK,SJC` (the default), `?demo` (offline: SFO's recorded sample minute, turned a
+  little for each other cup), `?size=2.5` (plane size), `?alt=6` (altitude stretch). Without `?demo` it shows
+  live traffic from the dev server, and the sample until that arrives. Code: `start/src/preview3d.ts`.
 
-`cd start && npm run dev`, then open **http://localhost:5306/preview.html**. It is the Home scene in a plain
-browser (three.js), with as many teacups as you like (up to 8): each cup is an airport, and that airport's
-traffic flies around and over it. The airport code sits on the table in front of each saucer; click it to
-pick another airport (any of ~3,200 commercial airports, search by code, city or name), or remove the cup with
-its ×. **Add a cup** is in the side panel. Your cups are remembered. Orbit with the mouse, space pauses the slow
-turn, `H` hides the controls.
+## Replay any of the last 14 days
 
-The side panel has the same Live / Replay controls as the photo page (any of the last 14 days, 1x to 1200x);
-space plays or pauses the replay and `O` starts or stops the slow turn.
+<img src="docs/media/replay-panel.png" alt="The replay panel: Live or Replay, the date and time, the day picker, Same moment or Local time, play and speed, and the scrubber" width="267" align="right">
 
-Options: `?airports=SFO,OAK,SJC` (the default), `?demo` (offline: SFO's recorded sample minute, turned a little
-for each other cup so they don't look identical), `?size=2.5` (plane size), `?alt=6` (altitude stretch).
-Without `?demo` it shows live traffic from the dev server (see Data below) and the sample until that arrives.
-Code: `start/src/preview3d.ts`.
+- **Day:** the last 24 hours, or any of the 14 days before, midnight to midnight in your time zone.
+- **Speed:** real time up to 1200x; each option says how long a day takes (120x: a day in 12 min).
+- **Scrub** to any time. The thin bar above the slider shows how much of the day has loaded: the page loads a
+  day in 2-hour chunks and starts playing after the first.
+- **Space** plays and pauses. Both pages remember the mode, day, speed and line-up.
+- The first load of a day downloads about 800 MB from adsb.lol's archive (about two minutes); after that it
+  is cached. See [where the traffic comes from](#where-the-traffic-comes-from).
 
-### Your own photo of your cups (no emulator)
+<br clear="right">
 
-`cd start && npm run dev`, open **http://localhost:5306/photo.html** and drop in a photo with one or more cups
-in it. Every cup is found for you, rim included: no clicking the lip. Each cup becomes an airport (SFO, OAK,
-SJC, then other big airports; click the code under a cup to change it), and that airport's traffic flies over
-the cup as 3D aircraft with altitude-coloured trails, the opening standing in for the airport (arrivals descend
-into the cup, departures climb out). Missed a cup? Click it once and its rim is fitted from there. Remove a cup
-with the × on its label. Cups and airports are remembered per photo; **Find cups again** (`R`) starts over.
+## Your own photo
 
-- **Live or Replay:** Live shows each airport now. Replay plays a whole day: pick **Last 24 hours** or any of
-  the previous 14 days (midnight to midnight, your time zone), at real time up to 1200x (a day in 72 s); the
-  speed menu says how long a day takes. Scrub to any time; the thin bar above the slider shows how much of the
-  day has loaded. Both pages remember the mode, day, speed and line-up.
-- **Line up the cups by Same moment or Local time.** Same moment plays every cup at one instant, so at 5 PM in
-  San Francisco London is at 1 AM and nearly empty. Local time plays each cup at the same hour on its own clock
-  (5 PM at SFO, 5 PM at LHR, 5 PM at HND), so every airport's rush hours line up. Each cup's label shows the
-  time on its own clock. Time zones come from `src/data/airports.json` (mwgg/Airports, MIT).
+`photo.html`: drop in a photo with one or more cups in it. Every cup is found, rim included, and becomes an
+airport (SFO, OAK, SJC, then other big airports). Its traffic flies over the cup with altitude-coloured trails,
+the opening standing in for the airport: arrivals descend into the cup, departures climb out. Missed a cup?
+Click it once and its rim is fitted from there. Remove a cup with the × on its label. Cups and airports are
+remembered per photo; **Find cups again** (`R`) starts over.
+
 - **Keys:** space pauses the replay, `H` hides the controls, `T` trails, `G` ground traffic (parked and taxiing
   aircraft, off by default; they pile up in the cup, because that is where the airport is).
 - **Sliders:** plane size, spread (how big each airport's 30 nm circle is in the photo; set automatically so
@@ -105,7 +84,7 @@ with the × on its label. Cups and airports are remembered per photo; **Find cup
 - **Options:** `?img=/photos/x.jpg` (a file in `start/public/photos/`), `?airports=SFO,LHR` (cups left to right),
   `?mode=live|replay`, `?day=recent|YYYY-MM-DD`, `?speed=600`, `?size=`, `?spread=`, `?alt=`, `?debug` (draws the fitted rims).
 
-### Data for any airport
+## Where the traffic comes from
 
 - **Airports:** `start/src/data/airports.json`, every large airport plus every medium one with scheduled service
   that has an IATA code (OurAirports, public domain). Regenerate with `node tools/gen-airports.mjs`.
@@ -131,7 +110,7 @@ with the × on its label. Cups and airports are remembered per photo; **Find cup
   from that archive ("access blocked"); the server notices and uses local recordings only for 30 min at a time.
   So replay holds what the dev server (or `npm run record`) has recorded: leave it running to build up history.
 
-### Realistic planes (photo and preview pages)
+## Realistic planes
 
 Each aircraft is drawn as its real type, in its airline's colours, at its real relative size:
 - **Type:** live data carries it; replay data does not, so `start/aircraftdb.ts` looks each hex up in the open
@@ -144,3 +123,73 @@ Each aircraft is drawn as its real type, in its airline's colours, at its real r
   colours (about 70 airlines). General aviation and unknown operators get white with a stable accent colour.
   These are dominant colours, not exact paint schemes.
 - The headset (WebSpatial) scene still uses the older generic models: it can only tint a whole model.
+
+## Commands (in `start/`)
+
+- `npm test`: unit tests (Node's built-in runner)
+- `npm run build`: typecheck + production build
+- `npm run record`: record traffic without the app (one recorder per machine; `caffeinate -i npm run record` on a laptop)
+
+Recordings live in `start/recordings/` (git-ignored, pruned after 3 days). Data: adsb.lol (ODbL);
+shoreline: Natural Earth.
+
+## The headset diorama
+
+The original lab: live and replayed air traffic within 30 nm of SFO as a tabletop diorama, a WebSpatial
+**volume** (0.4 m cube, shrinkable to a 15 cm coffee-cup footprint) opened from a flat control window.
+
+```
+start/   the app    npm run dev:xr -> http://localhost:5306/   (emulator)   npm run dev (desktop only)
+```
+
+### Run it in the PICO emulator (Apple Silicon Mac or x86 Windows)
+
+From the kit root (`webspatial-academy/`), with the emulator set up (`setup/SETUP.md` steps 10–13):
+
+```bash
+pico-cli emulator start
+cd labs/p6-airspace/start
+npm run dev:xr                 # keep running; also records traffic for replay
+# second terminal, kit root:
+node setup/launch.mjs 6        # adb reverse tcp:5306 + opens http://localhost:5306/ in the emulator
+```
+
+In the emulator's browser: click the **monitor icon left of the star**, then **Install**. In the
+installed app, press **Open 3D diorama**. Give the volume up to 60 s on a cold launch; if it stays
+flat, close and reopen the app once.
+
+### What's in it
+
+| Feature | Where |
+|---|---|
+| Live feed: adsb.lol via the Vite proxy, 5 s polls, keeps last live data on errors, backs off on 429 | `src/flights.ts`, `src/useFlightFeed.ts`, `vite.config.ts` |
+| Control window: size (15–40 cm), aircraft size, altitude exaggeration, ground traffic, flight list | `src/ControlPanel.tsx` |
+| Diorama volume: `<Reality>` ground, shoreline, runways, per-type aircraft models (rotation in **degrees**) | `src/AirspaceScene.tsx`, `src/aircraft3d.ts`, `public/models/` |
+| Aircraft kinds (ICAO type, then ADS-B category) and flat-map silhouettes | `src/aircraftKind.ts`, `src/silhouettes.ts` |
+| Model generator, bounds check, page checker | `tools/` |
+| Flat map (desktop fallback and preview) | `src/FlatMap.tsx` |
+| Window-to-volume sync (`BroadcastChannel`) | `src/bus.ts` |
+| Replay 1–6 h at 1–300×: adsb.lol heatmap history + local recorder | `src/useReplay.ts`, `src/replay.ts`, `src/heatmap.ts`, `history.ts`, `recorder.ts` |
+
+### Home scene (coffee cup)
+
+In the control window tick **Home scene: SFO is a coffee cup on the table**. The volume swaps the map
+for a wooden table with a photoreal teacup standing in for SFO; the same live or replayed traffic
+flies around and over it (arrivals descend toward the cup, departures climb out of it). Ground traffic
+is hidden, "ground level" is the coffee surface, and aircraft keep their own materials (selected one
+turns white). Code: `src/HomeScene.tsx`, shared aircraft in `src/AircraftEntity.tsx`.
+
+### Verified vs not
+
+Verified on an Intel Mac (web-only track): unit tests, build, live/offline/replay behaviour in headless
+Chrome, and the 3D geometry numerically (everything stays inside the 0.4 m volume at all settings).
+**Not yet seen rendered in the PICO emulator**: the first emulator run is the real test of the 3D view.
+
+## Credits
+
+- Air traffic: [adsb.lol](https://adsb.lol) (ODbL), live and from its daily archive on GitHub.
+- Airports: [OurAirports](https://ourairports.com/data/) (public domain); time zones from
+  [mwgg/Airports](https://github.com/mwgg/Airports) (MIT). Shoreline: Natural Earth.
+- Aircraft types: [tar1090-db](https://github.com/wiedehopf/tar1090-db).
+- Photo in the screenshots: [Coffee and Friends](https://commons.wikimedia.org/wiki/File:Coffee_and_Friends_(Unsplash).jpg)
+  by Nathan Dumlao, CC0. Recorded from Thu, Nov 26, 2026 traffic.
