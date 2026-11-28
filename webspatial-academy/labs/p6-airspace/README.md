@@ -4,7 +4,7 @@ Take a photo of your coffee cups and each one becomes an airport, with that airp
 flying over it as 3D aircraft, in its airline's colours, at its real relative size. Watch it live, or
 replay any of the last 14 days at up to 1200x.
 
-![Three cups seen from above, each an airport: Tokyo Haneda, San Francisco and London Heathrow at 5 PM local time, with aircraft and their trails flying over each cup](docs/media/cups-hero.gif)
+![Three cups seen from above, each an airport: Tokyo Haneda, San Francisco and London Heathrow at 5 PM local time, with aircraft and their trails flying over each cup](docs/media/cups-hero-v2.gif)
 
 Cups and their rims are found for you: drop in a photo and the airports appear. Click a code under a cup
 to change its airport (any of ~3,200 commercial airports). This lab started as a WebSpatial headset
@@ -40,7 +40,7 @@ Each airport then reads its own stretch of the day, shifted by the difference be
 No photo needed: `preview.html` sets 1 to 8 teacups on a table, each with its airport's traffic flying around
 and over it. Orbit with the mouse; click the code in front of a saucer to change its airport.
 
-![San Francisco, London Heathrow and Tokyo Haneda as three teacups on a wooden table, aircraft circling each at 5 PM local time](docs/media/table-preview.gif)
+![San Francisco, London Heathrow and Tokyo Haneda as three teacups on a wooden table, aircraft circling each at 5 PM local time](docs/media/table-preview-v2.gif)
 
 - **Cups:** **Add a cup** in the side panel (up to 8); click the code in front of a saucer to pick another
   airport (search by code, city or name), or remove the cup with its ×. Your cups are remembered.

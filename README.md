@@ -24,4 +24,4 @@ Lab 6 grew into its own thing: take a photo of your coffee cups and each one bec
 airport's real air traffic flying over it in 3D, live or replayed from any of the last 14 days.
 [Read more and run it](webspatial-academy/labs/p6-airspace/README.md).
 
-[![Three coffee cups seen from above, each one an airport with its aircraft flying over it](webspatial-academy/labs/p6-airspace/docs/media/cups-hero.gif)](webspatial-academy/labs/p6-airspace/README.md)
+[![Three coffee cups seen from above, each one an airport with its aircraft flying over it](webspatial-academy/labs/p6-airspace/docs/media/cups-hero-v2.gif)](webspatial-academy/labs/p6-airspace/README.md)
