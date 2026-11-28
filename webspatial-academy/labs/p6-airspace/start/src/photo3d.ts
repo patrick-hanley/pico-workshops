@@ -37,7 +37,9 @@ const MIN_REPLAY_MS = 20 * 60_000 // less recorded than this: start in live mode
 const MAX_CUPS = 8
 const DIORAMA_RADII_PER_CUP = 0.2 / CUP_OPENING_RADIUS_M // the 30 nm circle, in cup-opening radii, at spread 1
 
-const photo = $<HTMLImageElement>('photo')
+// The photo element is made here, not in photo.html: it has no source until the user picks a photo.
+const photo = Object.assign(document.createElement('img'), { id: 'photo', alt: 'Your photo, with live air traffic drawn over the cups' })
+$('frame').prepend(photo)
 const glCanvas = $<HTMLCanvasElement>('gl')
 const marksCanvas = $<HTMLCanvasElement>('marks')
 const hit = $<HTMLDivElement>('hit')
