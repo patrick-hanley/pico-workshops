@@ -15,7 +15,7 @@ import { decodeHeatmapRegions, sliceOf, sliceUrl } from './src/heatmap.ts'
 import { decodeFrame, encodeFrame, selectFrames, tagLine } from './src/replay.ts'
 import { airportByCode, type Airport } from './src/airports.ts'
 import { type ReplayFrame } from './src/types.ts'
-import { RECORD_DIR, USER_AGENT, readRecorded, watchAirports } from './recorder.ts'
+import { RECORD_DIR, USER_AGENT, readLatest, readRecorded, watchAirports } from './recorder.ts'
 import { addTypes } from './aircraftdb.ts'
 
 const MAX_HOURS = 24 // each hour is two ~17 MB downloads the first time (24 h ≈ 800 MB, then cached on disk)
@@ -194,4 +194,21 @@ export async function historyMiddleware(req: IncomingMessage, res: ServerRespons
     res.statusCode = 502
     res.end(err instanceof Error ? err.message : String(err))
   }
+}
+
+// GET /live?airports=KSFO,KOAK -> the newest recorded frame of each airport (at most a minute old), as
+// tagged NDJSON lines like /history. The recorder is the only thing on this machine that calls adsb.lol,
+// so pages that watch several airports never multiply its traffic. Asking also starts recording them.
+export async function liveMiddleware(req: IncomingMessage, res: ServerResponse) {
+  const airports = parseAirports(new URL(req.url ?? '/', 'http://x').searchParams.get('airports'))
+  if (typeof airports === 'string') {
+    res.statusCode = 400
+    res.end(airports)
+    return
+  }
+  watchAirports(airports.map((a) => a.icao))
+  const frames = await Promise.all(airports.map(async (a) => [a.icao, await readLatest(a.icao)] as const))
+  res.setHeader('content-type', 'application/x-ndjson')
+  res.setHeader('cache-control', 'no-store')
+  res.end(frames.flatMap(([icao, f]) => (f ? [tagLine(icao, encodeFrame(f))] : [])).join('\n'))
 }

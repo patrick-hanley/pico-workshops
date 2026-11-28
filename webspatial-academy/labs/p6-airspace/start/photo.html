@@ -3,58 +3,115 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>SFO Airspace · Photo overlay</title>
+    <title>Airspace in your cups · Photo</title>
     <style>
-      :root { color-scheme: dark; }
-      html, body { margin: 0; height: 100%; background: #0f1115; overflow: hidden; font-family: -apple-system, system-ui, sans-serif; color: #f3f1ec; }
-      #stage { position: absolute; inset: 0; display: grid; place-items: center; }
+      #stage { position: absolute; inset: 0; display: grid; place-items: center; padding-right: 300px; box-sizing: border-box; }
       #frame { position: relative; line-height: 0; }
-      #photo { display: block; max-width: 100vw; max-height: 100vh; user-select: none; -webkit-user-drag: none; }
-      #gl { position: absolute; left: 0; top: 0; pointer-events: none; }
-      #cal { position: absolute; left: 0; top: 0; width: 100%; height: 100%; cursor: crosshair; }
-      #drop { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; font-size: 18px; opacity: .85; }
-      #drop label { padding: 28px 36px; border: 2px dashed #55606c; border-radius: 16px; cursor: pointer; line-height: 1.5; }
-      #drop small { display: block; opacity: .6; font-size: 13px; }
-      .hud { position: fixed; text-shadow: 0 1px 8px rgba(0,0,0,.7); }
-      #clock { font-size: 17px; font-weight: 600; letter-spacing: .01em; line-height: 1.25; }
-      #count { font-size: 12.5px; opacity: .75; margin: 2px 0 6px; }
-      #panel hr { border: 0; border-top: 1px solid #3c4452; margin: 12px 0 8px; }
-      #sub { left: 24px; top: 56px; font-size: 14px; opacity: .85; max-width: 60vw; }
-      #panel { position: fixed; right: 16px; top: 16px; width: 220px; padding: 12px 14px; background: rgba(18,20,25,.72); backdrop-filter: blur(10px); border-radius: 14px; font-size: 13px; }
-      #panel label { display: block; margin: 8px 0 2px; opacity: .8; }
-      #panel input[type=range] { width: 100%; }
-      button, select { font: inherit; color: inherit; background: #2b303a; border: 1px solid #3c4452; border-radius: 8px; padding: 6px 10px; cursor: pointer; }
-      button:hover { background: #343b47; }
-      .hidden { display: none !important; }
+      #photo { display: block; max-width: calc(100vw - 320px); max-height: 100vh; user-select: none; -webkit-user-drag: none; }
+      #gl, #marks { position: absolute; left: 0; top: 0; pointer-events: none; }
+      #hit { position: absolute; inset: 0; cursor: crosshair; }
+      #labels { position: absolute; inset: 0; pointer-events: none; line-height: 1.2; }
+      #labels > * { pointer-events: auto; }
+      #drop { position: absolute; inset: 0; display: grid; place-items: center; padding-right: 300px; }
+      #drop label {
+        display: grid;
+        justify-items: center;
+        gap: 10px;
+        max-width: 380px;
+        padding: 40px 44px;
+        border: 1.5px dashed var(--stage-line-strong);
+        border-radius: 20px;
+        text-align: center;
+        cursor: pointer;
+        transition: border-color var(--stage-fast) var(--pico-ease), background var(--stage-fast) var(--pico-ease);
+      }
+      #drop label:hover, #drop.over label { border-color: var(--pico-accent); background: color-mix(in srgb, var(--pico-accent) 8%, transparent); }
+      #drop svg { width: 40px; height: 40px; color: var(--pico-glow); }
+      #drop strong { font: 700 22px/1.2 var(--pico-font-display); letter-spacing: -0.01em; }
+      #drop span { color: var(--pico-ink-dim); font-size: 14px; line-height: 1.5; text-wrap: balance; }
+      #drop:focus-within label { outline: 2px solid var(--pico-glow); outline-offset: 4px; }
+      @media (max-width: 720px) {
+        #stage, #drop { padding-right: 0; padding-bottom: 42vh; }
+        #photo { max-width: 100vw; max-height: 58vh; }
+      }
     </style>
   </head>
   <body>
-    <div id="stage">
-      <div id="frame">
-        <img id="photo" alt="" />
-        <canvas id="gl"></canvas>
-        <canvas id="cal"></canvas>
+    <main id="stage">
+      <div id="frame" class="hidden">
+        <img id="photo" alt="Your photo, with live air traffic drawn over the cups" />
+        <canvas id="gl" aria-hidden="true"></canvas>
+        <canvas id="marks" aria-hidden="true"></canvas>
+        <div id="hit" class="hidden" title="Click a cup to add it"></div>
+        <div id="labels"></div>
       </div>
-      <div id="drop"><label>Drop your photo here, or click to choose<small>a photo with a coffee cup in it</small><input id="file" type="file" accept="image/*" hidden /></label></div>
-    </div>
-    <div class="hud" id="sub"></div>
-    <div id="panel" class="hidden">
-      <div id="clock"></div>
-      <div id="count"></div>
-      <div style="display:flex;gap:8px;align-items:center;margin-top:8px"><button id="play">Pause</button><span id="range" style="font-size:11.5px;opacity:.7;line-height:1.3"></span></div>
-      <input id="scrub" type="range" min="0" max="1000" value="0" style="width:100%;margin-top:8px" />
-      <label>Playback speed</label>
-      <select id="speed" style="width:100%"><option value="10">10×</option><option value="30">30×</option><option value="60">60×</option><option value="100" selected>100×</option><option value="200">200× (max)</option></select>
-      <hr />
-      <b>Overlay</b>
-      <label>Plane size <span id="v-size"></span></label><input id="size" type="range" min="0.3" max="4" step="0.1" value="1.2" />
-      <label>Spread (map size) <span id="v-spread"></span></label><input id="spread" type="range" min="0.3" max="3" step="0.05" value="1" />
-      <label>Altitude stretch <span id="v-alt"></span></label><input id="alt" type="range" min="1" max="12" step="1" value="6" />
-      <label>Rotate map <span id="v-rot"></span></label><input id="rot" type="range" min="0" max="360" step="5" value="0" />
-      <label style="display:flex;gap:8px;align-items:center;margin-top:12px;opacity:1"><input id="trails" type="checkbox" checked /> Flight trails</label>
-      <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input id="ground" type="checkbox" /> Ground traffic</label>
-      <div style="margin-top:10px"><button id="recal">Re-mark the cup</button></div>
-    </div>
+      <div id="drop">
+        <label>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h13v5a6 6 0 0 1-6 6h-1a6 6 0 0 1-6-6z"/><path d="M17 9.5h1.5a2.5 2.5 0 0 1 0 5H17"/><path d="M8 2.5c-.6.8-.6 1.7 0 2.5M12 2.5c-.6.8-.6 1.7 0 2.5"/></svg>
+          <strong>Drop a photo of your cups</strong>
+          <span>Every cup becomes an airport, with its traffic flying over it. Cups and their rims are found for you.</span>
+          <span class="btn">Choose a photo</span>
+          <input id="file" type="file" accept="image/*" class="sr-only" />
+        </label>
+      </div>
+    </main>
+
+    <p class="status" id="status" role="status" aria-live="polite"></p>
+
+    <aside class="panel hidden" id="panel" aria-label="Playback and overlay">
+      <section aria-label="Traffic">
+        <div class="seg" role="group" aria-label="Traffic source">
+          <button id="mode-live" type="button" aria-pressed="true">Live</button>
+          <button id="mode-replay" type="button" aria-pressed="false">Replay</button>
+        </div>
+        <p class="clock" id="clock" style="margin-top:12px">Live</p>
+        <p class="count" id="count"></p>
+        <div id="replay-controls" class="hidden">
+          <div class="row" style="margin-top:10px">
+            <button class="btn icon" id="play" type="button" aria-label="Pause">
+              <svg id="icon-pause" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="2.5" width="3" height="11" rx="1"/><rect x="9.5" y="2.5" width="3" height="11" rx="1"/></svg>
+              <svg id="icon-play" class="hidden" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4.5 2.8v10.4a.8.8 0 0 0 1.2.7l8.3-5.2a.8.8 0 0 0 0-1.4L5.7 2.1a.8.8 0 0 0-1.2.7z"/></svg>
+            </button>
+            <select id="speed" class="grow" aria-label="Playback speed">
+              <option value="10">10× speed</option><option value="30">30×</option><option value="60">60×</option><option value="100" selected>100×</option><option value="200">200×</option>
+            </select>
+          </div>
+          <input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Time in the recording" />
+          <p class="note" id="range"></p>
+        </div>
+        <p class="note" id="mode-note"></p>
+      </section>
+
+      <section aria-labelledby="h-cups">
+        <h2 id="h-cups">Cups</h2>
+        <p class="note" style="margin-top:0">Click an airport code to change it. Click any cup that was missed to add it.</p>
+        <div class="row" style="margin-top:10px">
+          <button class="btn grow" id="redetect" type="button">Find cups again</button>
+          <button class="btn" id="new-photo" type="button">New photo</button>
+        </div>
+      </section>
+
+      <section aria-labelledby="h-overlay">
+        <h2 id="h-overlay">Overlay</h2>
+        <label class="field"><span class="field-head">Plane size <output id="v-size"></output></span><input id="size" type="range" min="0.3" max="4" step="0.1" value="1.2" /></label>
+        <label class="field"><span class="field-head">Spread <output id="v-spread"></output></span><input id="spread" type="range" min="0.15" max="3" step="0.05" value="1" /></label>
+        <label class="field"><span class="field-head">Altitude stretch <output id="v-alt"></output></span><input id="alt" type="range" min="1" max="12" step="1" value="6" /></label>
+        <label class="field"><span class="field-head">Turn the map <output id="v-rot"></output></span><input id="rot" type="range" min="0" max="355" step="5" value="0" /></label>
+        <label class="check"><input id="trails" type="checkbox" checked /> Flight trails</label>
+        <label class="check"><input id="ground" type="checkbox" /> Aircraft on the ground</label>
+      </section>
+
+      <section aria-labelledby="h-keys">
+        <h2 id="h-keys">Keys</h2>
+        <dl class="keys">
+          <dt><kbd>Space</kbd></dt><dd>pause or play the replay</dd>
+          <dt><kbd>H</kbd></dt><dd>hide the controls</dd>
+          <dt><kbd>T</kbd> <kbd>G</kbd></dt><dd>trails, ground traffic</dd>
+          <dt><kbd>R</kbd></dt><dd>find cups again</dd>
+        </dl>
+      </section>
+    </aside>
+
     <script type="module" src="/src/photo3d.ts"></script>
   </body>
 </html>

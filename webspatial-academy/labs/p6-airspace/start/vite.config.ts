@@ -2,7 +2,7 @@ import { defineConfig, searchForWorkspaceRoot, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { fileURLToPath } from 'node:url'
 import { startRecorder, USER_AGENT } from './recorder.ts'
-import { historyMiddleware } from './history.ts'
+import { historyMiddleware, liveMiddleware } from './history.ts'
 
 // The academy's shared PICO theme: pico-webspatial-academy/theme/pico.css
 const theme = fileURLToPath(new URL('../../../theme/', import.meta.url))
@@ -17,7 +17,8 @@ const adsbProxy = {
   },
 }
 
-// Replay: record traffic while the dev server runs (AIRSPACE_RECORD=0 turns it off) and serve /history.
+// Replay and live: record traffic while the dev server runs (AIRSPACE_RECORD=0 turns it off) and serve
+// /history (recorded) and /live (newest recorded frame per airport).
 function airspaceHistory(): Plugin {
   return {
     name: 'airspace-history',
@@ -27,9 +28,11 @@ function airspaceHistory(): Plugin {
         server.httpServer?.once('close', stop)
       }
       server.middlewares.use('/history', historyMiddleware)
+      server.middlewares.use('/live', liveMiddleware)
     },
     configurePreviewServer(server) {
       server.middlewares.use('/history', historyMiddleware)
+      server.middlewares.use('/live', liveMiddleware)
     },
   }
 }

@@ -1,9 +1,10 @@
-// Records traffic for replay: polls adsb.lol every 10 s and appends one NDJSON line per poll to
+// Records traffic for replay (and serves as the live feed for the browser pages, see /live in
+// history.ts): polls adsb.lol every 10 s and appends one NDJSON line per poll to
 // recordings/YYYY-MM-DD.ndjson (UTC) for SFO, and recordings/YYYY-MM-DD.<ICAO>.ndjson for every other
 // airport a page has asked about in the last KEEP_DAYS (listed in recordings/airports.json; see
 // watchAirports). Runs inside the Vite dev server (see vite.config.ts), or on its own with
 // `npm run record` so history keeps accumulating without a browser open.
-import { appendFile, mkdir, readdir, readFile, unlink } from 'node:fs/promises'
+import { appendFile, mkdir, open, readdir, readFile, unlink } from 'node:fs/promises'
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { join } from 'node:path'
@@ -17,7 +18,8 @@ export const RECORD_DIR = fileURLToPath(new URL('./recordings/', import.meta.url
 const upstream = (c: LatLon) => `https://api.adsb.lol/v2/point/${c.lat}/${c.lon}/${REGION_RADIUS_NM}`
 const SFO_ICAO = 'KSFO'
 const MAX_WATCHED = 8 // airports recorded besides SFO
-const GAP_MS = 1_200 // between airports within one round, to stay gentle on adsb.lol
+const MIN_GAP_MS = 2_500 // at most one adsb.lol request per 2.5 s from this machine
+const RATE_LIMIT_PAUSE_MS = 90_000
 // adsb.lol rejects generic clients ("User-Agent too generic; include valid contact info").
 export const USER_AGENT = 'sfo-airspace-diorama/0.1 (+https://github.com/RayyanZahid/pico-workshops)'
 const POLL_MS = 10_000
@@ -108,6 +110,9 @@ async function prune() {
 }
 
 // Starts polling; returns a stop function. Only one recorder per process, even across Vite restarts.
+// One request at a time, round-robin over the recorded airports: SFO alone every POLL_MS, several
+// airports spread so the whole machine never asks adsb.lol more than once per MIN_GAP_MS. A newly
+// watched airport goes to the front of the queue. HTTP 429 (rate limited) pauses everything.
 export function startRecorder(log: (msg: string) => void = () => {}): () => void {
   const g = globalThis as { __airspaceRecorder?: () => void }
   if (g.__airspaceRecorder) return g.__airspaceRecorder
@@ -115,8 +120,11 @@ export function startRecorder(log: (msg: string) => void = () => {}): () => void
   let failures = 0
   let saved = 0
   let idleLogged = false
+  let turn = 0
+  const polled = new Set<string>()
   const tick = async () => {
     if (stopped) return
+    let delay = POLL_MS
     try {
       await mkdir(RECORD_DIR, { recursive: true })
       if (!holdsLock()) {
@@ -124,31 +132,28 @@ export function startRecorder(log: (msg: string) => void = () => {}): () => void
         idleLogged = true
       } else {
         const airports = recordedAirports()
-        const counts: string[] = []
-        let failed = 0
-        for (const [i, icao] of airports.entries()) {
-          if (stopped) return
-          if (i) await new Promise((r) => setTimeout(r, GAP_MS))
-          try {
-            counts.push(`${icao} ${await recordOnce(icao)}`)
-          } catch (err) {
-            failed++
-            if (failures % 30 === 0) log(`recorder: ${icao}: ${err instanceof Error ? err.message : err}`)
+        delay = Math.max(MIN_GAP_MS, POLL_MS / airports.length)
+        const icao = airports.find((c) => !polled.has(c)) ?? airports[turn++ % airports.length]
+        polled.add(icao)
+        try {
+          const n = await recordOnce(icao)
+          failures = 0
+          if (saved++ % 360 === 0) {
+            log(`recorder: saved ${n} aircraft at ${icao} (logs about once an hour) -> ${RECORD_DIR}`)
+            prune().catch(() => {}) // also hourly, so a long-running recorder cleans up
           }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err)
+          if (/HTTP 429/.test(msg)) {
+            delay = RATE_LIMIT_PAUSE_MS
+            log(`recorder: adsb.lol says we are asking too often (HTTP 429); pausing ${RATE_LIMIT_PAUSE_MS / 1000} s`)
+          } else if (failures++ % 30 === 0) log(`recorder: ${icao}: ${msg}`)
         }
-        if (failed === airports.length) failures++
-        else failures = 0
-        if (counts.length && saved++ % 360 === 0) {
-          log(`recorder: saved ${counts.join(', ')} aircraft (logs about once an hour) -> ${RECORD_DIR}`)
-          prune().catch(() => {}) // also hourly, so a long-running recorder cleans up
-        }
-        if (!stopped) timer = setTimeout(tick, Math.max(0, POLL_MS - (airports.length - 1) * GAP_MS))
-        return
       }
     } catch (err) {
       if (failures++ % 30 === 0) log(`recorder: ${err instanceof Error ? err.message : err}`)
     }
-    if (!stopped) timer = setTimeout(tick, POLL_MS)
+    if (!stopped) timer = setTimeout(tick, delay)
   }
   let timer = setTimeout(tick, 0)
   prune().catch(() => {})
@@ -162,6 +167,26 @@ export function startRecorder(log: (msg: string) => void = () => {}): () => void
   }
   g.__airspaceRecorder = stop
   return stop
+}
+
+// The newest frame recorded for an airport (read from the end of its file), for the live view.
+export async function readLatest(icao = SFO_ICAO, maxAgeMs = 60_000): Promise<ReplayFrame | null> {
+  const file = dayFile(Date.now(), icao)
+  let fh
+  try {
+    fh = await open(file, 'r')
+    const { size } = await fh.stat()
+    const len = Math.min(size, 256 * 1024)
+    const buf = Buffer.alloc(len)
+    await fh.read(buf, 0, len, size - len)
+    const lines = buf.toString('utf8').trimEnd().split('\n')
+    const frame = decodeFrame(lines.at(-1) ?? '')
+    return frame && Date.now() - frame.t <= maxAgeMs ? frame : null
+  } catch {
+    return null
+  } finally {
+    await fh?.close()
+  }
 }
 
 // Frames the recorder saved for an airport between `from` and `to` (epoch ms), unsorted.
