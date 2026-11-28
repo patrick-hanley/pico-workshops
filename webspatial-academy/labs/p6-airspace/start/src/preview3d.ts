@@ -4,7 +4,8 @@
 // with three.js.
 // Open http://localhost:5306/preview.html while `npm run dev` is running. Options:
 //   ?airports=SFO,OAK,SJC (the cups, left to right)  ?size=2.5 (plane size)  ?alt=6 (altitude stretch)
-//   ?demo (never use live data: sample traffic recorded at SFO, turned a little for each other cup)
+//   ?demo (no server data: sample traffic recorded at SFO, turned a little for each other cup)
+// Without ?demo the panel switches between Live and a replay of the last 24 h or any of the last 14 days.
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
@@ -15,7 +16,7 @@ import { DIORAMA_WIDTH_M, SFO, advance, toDiorama, trackToYaw } from './geo.ts'
 import { normalizeAdsb } from './flights.ts'
 import { clampToDisc } from './aircraft3d.ts'
 import { buildPlane, loadFamilies, planeLength } from './planeFactory.ts'
-import { decodeTaggedFrame } from './replay.ts'
+import { TrafficControl } from './trafficControl.ts'
 import { airportByCode, defaultAirportFor, type Airport } from './airports.ts'
 import { cupLabel, pickerOpen, type CupLabel } from './cupUi.ts'
 import type { TypeInfo } from './aircraftTypes.ts'
@@ -32,7 +33,6 @@ const COFFEE_Y = 0.0555 * CUP_SCALE // "ground level" for traffic = coffee surfa
 const SAUCER_R = 0.0745 * CUP_SCALE
 const SPACING = 0.16 // m between cup centres
 const FIXTURE_LOOP_S = 150
-const LIVE_POLL_MS = 3000
 const MAX_CUPS = 8
 const STORE = 'p6-preview-airports'
 
@@ -71,7 +71,8 @@ controls.autoRotateSpeed = 0.5
 controls.maxPolarAngle = Math.PI * 0.49
 addEventListener('keydown', (e) => {
   if ((e.target as HTMLElement).closest('input, select') || pickerOpen()) return
-  if (e.code === 'Space' && !(e.target as HTMLElement).closest('button')) { e.preventDefault(); controls.autoRotate = !controls.autoRotate }
+  if (e.code === 'Space' && !(e.target as HTMLElement).closest('button')) { e.preventDefault(); if (traffic?.mode === 'replay') traffic.togglePlay(); else controls.autoRotate = !controls.autoRotate }
+  if (e.key.toLowerCase() === 'o') controls.autoRotate = !controls.autoRotate
   if (e.key.toLowerCase() === 'h') for (const id of ['panel', 'status', 'labels']) $(id).classList.toggle('hidden')
 })
 addEventListener('resize', () => {
@@ -119,7 +120,7 @@ function makeCup(airport: Airport): Cup {
         cup.label.setAirport(a)
         cup.shown = -1
         save()
-        livePollAt = 0
+        traffic?.airportsChanged()
       },
       remove: () => removeCup(cup),
     }),
@@ -140,6 +141,7 @@ function removeCup(c: Cup) {
   cups = cups.filter((x) => x !== c)
   save()
   arrange()
+  traffic?.airportsChanged()
 }
 
 function addCup(a?: Airport) {
@@ -147,7 +149,7 @@ function addCup(a?: Airport) {
   cups.push(makeCup(a ?? defaultAirportFor(cups.length, cups.map((c) => c.airport.iata))))
   save()
   arrange()
-  livePollAt = 0
+  traffic?.airportsChanged()
 }
 
 const save = () => pref.set(STORE, cups.map((c) => c.airport.iata).join(','))
@@ -188,34 +190,18 @@ function arrange() {
 }
 
 // ---------- traffic ----------
-// Live: newest frames from the dev server's recorder (GET /live), which is the only thing on this
-// machine that calls adsb.lol. Demo, or before live data arrives: SFO's recorded sample minute, looped;
-// other cups get it turned a little so they don't look identical, and the status line says so.
+// Live or a replayed day, from the dev server (trafficControl.ts). Demo, or live before any frame has
+// arrived: SFO's recorded sample minute, looped; other cups get it turned a little so they don't look
+// identical, and the panel says so.
 const FIXTURE = normalizeAdsb(sample)
-const live = new Map<string, { flights: Flight[]; at: number }>()
 const startedAt = Date.now()
-let livePollAt = 0
-let liveOk = false
-let liveInFlight = false
-
-async function pollLive(now: number) {
-  if (DEMO || now < livePollAt || !cups.length || liveInFlight) return
-  livePollAt = now + LIVE_POLL_MS
-  liveInFlight = true
-  try {
-    const res = await fetch(`/live?airports=${[...new Set(cups.map((c) => c.airport.icao))].join(',')}`)
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    for (const line of (await res.text()).split('\n')) {
-      const d = line ? decodeTaggedFrame(line) : null
-      if (d) live.set(d.airport, { flights: d.frame.flights, at: d.frame.t })
-    }
-    liveOk = true
-  } catch {
-    liveOk = false
-  } finally {
-    liveInFlight = false
-  }
-}
+const traffic = DEMO ? null : new TrafficControl({
+  panel: $('traffic'),
+  airports: () => cups.map((c) => c.airport),
+  store: 'p6-preview-traffic',
+  defaults: { mode: 'replay' },
+})
+if (DEMO) $('traffic').classList.add('hidden')
 
 function project(f: Flight, dtSec: number): Flight {
   if (f.onGround) return f
@@ -235,16 +221,13 @@ function sampleFor(index: number, a: Airport, dtSec: number): Flight[] {
   })
 }
 
-type Source = 'live' | 'sample' | 'waiting'
+type Source = 'traffic' | 'sample'
 function flightsFor(c: Cup, index: number, now: number): { flights: Flight[]; source: Source } {
-  const l = live.get(c.airport.icao)
-  if (!DEMO && l && now - l.at < 120_000) {
-    const dt = Math.min((now - l.at) / 1000, 30)
-    return { flights: l.flights.map((f) => project(f, dt)), source: 'live' }
+  if (traffic) {
+    const flights = traffic.flights(c.airport.icao)
+    if (flights.length || traffic.mode === 'replay') return { flights, source: 'traffic' }
   }
-  const loop = ((now - startedAt) / 1000) % FIXTURE_LOOP_S
-  if (DEMO || !liveOk) return { flights: sampleFor(index, c.airport, loop), source: 'sample' }
-  return { flights: [], source: 'waiting' }
+  return { flights: sampleFor(index, c.airport, ((now - startedAt) / 1000) % FIXTURE_LOOP_S), source: 'sample' }
 }
 
 const MAX_ALT_M = () => radius * 2 - 0.03
@@ -273,7 +256,7 @@ function placeFlights(c: Cup, index: number, now: number): Source {
   for (const [hex, pl] of c.planes) if (!seen.has(hex)) { c.group.remove(pl.obj); c.planes.delete(hex) }
   if (seen.size !== c.shown) {
     c.shown = seen.size
-    c.label.setMeta(source === 'waiting' ? 'waiting for traffic…' : seen.size ? `${seen.size} aircraft` : 'no aircraft right now')
+    c.label.setMeta(source === 'sample' ? `${seen.size} aircraft (sample)` : seen.size ? `${seen.size} aircraft` : 'no aircraft')
   }
   return source
 }
@@ -295,22 +278,25 @@ function placeLabels() {
 const initial = (params.get('airports') ?? pref.get(STORE) ?? 'SFO,OAK,SJC').split(',').map((c) => airportByCode(c)).filter((a): a is Airport => !!a)
 for (const a of (initial.length ? initial : [airportByCode('SFO')!]).slice(0, MAX_CUPS)) cups.push(makeCup(a))
 arrange()
+traffic?.airportsChanged()
 $('add').addEventListener('click', () => addCup())
 
 let lastHud = 0
-renderer.setAnimationLoop(() => {
-  const now = Date.now()
-  void pollLive(performance.now())
+let prev = performance.now()
+renderer.setAnimationLoop((nowPerf) => {
+  traffic?.tick(Math.min(nowPerf - prev, 100))
+  prev = nowPerf
+  const now = traffic ? traffic.now() : Date.now()
   const sources = cups.map((c, i) => placeFlights(c, i, now))
-  if (now - lastHud > 500) {
-    lastHud = now
+  if (nowPerf - lastHud > 500) {
+    lastHud = nowPerf
     const n = cups.reduce((s, c) => s + Math.max(0, c.shown), 0)
-    $('count').textContent = `${n} aircraft over ${cups.length} ${cups.length === 1 ? 'cup' : 'cups'}`
-    $('source').textContent = DEMO || sources.every((s) => s === 'sample')
-      ? 'Sample traffic recorded at SFO, looping (turned for each other airport).'
-      : sources.includes('waiting')
-        ? 'Live ADS-B from adsb.lol. New airports start recording now; their traffic appears within a minute.'
-        : 'Live ADS-B from adsb.lol, within 30 nm of each airport.'
+    const summary = `${n} aircraft over ${cups.length} ${cups.length === 1 ? 'cup' : 'cups'}`
+    if (traffic) traffic.setCount(summary)
+    else $('count').textContent = summary
+    $('source').textContent = sources.includes('sample')
+      ? 'Showing sample traffic recorded at SFO, looping (turned for each other airport) until live traffic arrives.'
+      : ''
   }
   controls.update()
   placeLabels()

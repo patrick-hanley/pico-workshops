@@ -1,3 +1,5 @@
+// GET /history?from=<ms>&to=<ms>&step=30&airports=SFO -> any window up to 26 h, e.g. a previous day. Finished
+// days come from adsb.lol's daily archive on GitHub (archive.ts), cached per airport in recordings/heatmap/.
 // GET /history?hours=3&step=10&ground=0 -> the last `hours` of SFO traffic as NDJSON, one packed frame
 // (src/replay.ts encodeFrame) per line, oldest first, at most one frame per `step` seconds.
 // GET /history?...&airports=KSFO,KOAK -> the same for each airport (IATA or ICAO codes), every line tagged
@@ -15,10 +17,11 @@ import { decodeHeatmapRegions, sliceOf, sliceUrl } from './src/heatmap.ts'
 import { decodeFrame, encodeFrame, selectFrames, tagLine } from './src/replay.ts'
 import { airportByCode, type Airport } from './src/airports.ts'
 import { type ReplayFrame } from './src/types.ts'
+import { archiveSlice } from './archive.ts'
 import { RECORD_DIR, USER_AGENT, readLatest, readRecorded, watchAirports } from './recorder.ts'
 import { addTypes } from './aircraftdb.ts'
 
-const MAX_HOURS = 24 // each hour is two ~17 MB downloads the first time (24 h ≈ 800 MB, then cached on disk)
+const MAX_HOURS = 26 // per request; each hour is two ~17 MB downloads the first time (a day ≈ 800 MB, then cached on disk)
 const CACHE_DIR = join(RECORD_DIR, 'heatmap')
 const PARALLEL = 3
 const MAX_AIRPORTS = 8
@@ -67,7 +70,13 @@ async function readCached(key: string, icao: string): Promise<ReplayFrame[] | nu
 
 // Downloads one ~17 MB slice and decodes it for every airport in `missing` in one pass, caching each.
 // Returns null when the slice isn't published (yet).
-async function downloadAndDecode(day: string, slice: number, key: string, missing: Airport[]): Promise<Record<string, ReplayFrame[]> | null> {
+// Raw bytes of one slice: finished UTC days come from adsb.lol's daily archive on GitHub (archive.ts),
+// which works even where adsb.lol's own history host is blocked; today's slices from adsb.lol directly.
+async function sliceBytes(day: string, slice: number, key: string, missing: Airport[]): Promise<Uint8Array | null> {
+  if (day < new Date().toISOString().slice(0, 10)) {
+    const fromArchive = await archiveSlice(day, slice, CACHE_DIR).catch(() => null)
+    if (fromArchive) return fromArchive
+  }
   if (Date.now() < blockedUntil) throw new Error(blockedReason)
   await mkdir(CACHE_DIR, { recursive: true })
   const url = sliceUrl(day, slice)
@@ -77,6 +86,11 @@ async function downloadAndDecode(day: string, slice: number, key: string, missin
   else if (res.status === 403) bytes = await curlDownload(url, join(CACHE_DIR, `${key}.${missing.map((a) => a.icao).join('-')}.part`)).catch((e) => { throw new Error(`heatmap ${key}: ${e.message}`) })
   else if (!res.ok) throw new Error(`heatmap ${key}: HTTP ${res.status}`)
   else bytes = new Uint8Array(await res.arrayBuffer())
+  return bytes
+}
+
+async function downloadAndDecode(day: string, slice: number, key: string, missing: Airport[]): Promise<Record<string, ReplayFrame[]> | null> {
+  let bytes = await sliceBytes(day, slice, key, missing)
   if (!bytes) return null
   if (bytes[0] === 0x1f && bytes[1] === 0x8b) bytes = gunzipSync(bytes)
   const decoded = decodeHeatmapRegions(bytes, Object.fromEntries(missing.map((a) => [a.icao, a])))
@@ -115,9 +129,10 @@ async function loadSlice(day: string, slice: number, airports: Airport[]): Promi
   return out
 }
 
-export async function readHistory(hours: number, stepSec: number, includeGround: boolean, airports: Airport[] = [airportByCode(SFO_ICAO)!]) {
-  const to = Date.now()
-  const from = to - Math.min(Math.max(hours, 0), MAX_HOURS) * 3_600_000
+// Traffic between `from` and `to` (epoch ms), per airport.
+export async function readHistory(window: { from: number; to: number }, stepSec: number, includeGround: boolean, airports: Airport[] = [airportByCode(SFO_ICAO)!]) {
+  const to = Math.min(window.to, Date.now())
+  const from = Math.max(window.from, to - MAX_HOURS * 3_600_000)
   const slices: { day: string; slice: number; start: number; end: number }[] = []
   for (let t = sliceOf(from).start; t < to; t += 1_800_000) slices.push(sliceOf(t))
 
@@ -174,9 +189,11 @@ export async function historyMiddleware(req: IncomingMessage, res: ServerRespons
   const q = new URL(req.url ?? '/', 'http://x').searchParams
   const hours = Number(q.get('hours') ?? 1)
   const step = Number(q.get('step') ?? 10)
-  if (!Number.isFinite(hours) || !Number.isFinite(step) || hours <= 0 || step <= 0) {
+  const from = q.has('from') ? Number(q.get('from')) : Date.now() - hours * 3_600_000
+  const to = q.has('to') ? Number(q.get('to')) : Date.now()
+  if (!Number.isFinite(hours) || !Number.isFinite(step) || hours <= 0 || step <= 0 || !Number.isFinite(from) || !Number.isFinite(to) || to <= from) {
     res.statusCode = 400
-    res.end(`hours (0-${MAX_HOURS}) and step (seconds) must be positive numbers`)
+    res.end(`give hours (up to ${MAX_HOURS}) or from/to (epoch ms, at most ${MAX_HOURS} h apart), and step in seconds`)
     return
   }
   const airports = parseAirports(q.get('airports'))
@@ -188,7 +205,7 @@ export async function historyMiddleware(req: IncomingMessage, res: ServerRespons
   const tagged = q.has('airports')
   watchAirports(airports.map((a) => a.icao))
   try {
-    const { perAirport, heatmapEnd, errors } = await readHistory(hours, step, q.get('ground') === '1', airports)
+    const { perAirport, heatmapEnd, errors } = await readHistory({ from, to }, step, q.get('ground') === '1', airports)
     const lines = tagged ? perAirport.flatMap((p) => p.lines.map((l) => tagLine(p.icao, l))) : perAirport[0].lines
     res.setHeader('content-type', 'application/x-ndjson')
     res.setHeader('cache-control', 'no-store')

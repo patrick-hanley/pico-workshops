@@ -68,6 +68,9 @@ pick another airport (any of ~3,200 commercial airports, search by code, city or
 its ×. **Add a cup** is in the side panel. Your cups are remembered. Orbit with the mouse, space pauses the slow
 turn, `H` hides the controls.
 
+The side panel has the same Live / Replay controls as the photo page (any of the last 14 days, 1x to 1200x);
+space plays or pauses the replay and `O` starts or stops the slow turn.
+
 Options: `?airports=SFO,OAK,SJC` (the default), `?demo` (offline: SFO's recorded sample minute, turned a little
 for each other cup so they don't look identical), `?size=2.5` (plane size), `?alt=6` (altitude stretch).
 Without `?demo` it shows live traffic from the dev server (see Data below) and the sample until that arrives.
@@ -82,8 +85,10 @@ the cup as 3D aircraft with altitude-coloured trails, the opening standing in fo
 into the cup, departures climb out). Missed a cup? Click it once and its rim is fitted from there. Remove a cup
 with the × on its label. Cups and airports are remembered per photo; **Find cups again** (`R`) starts over.
 
-- **Live or Replay:** Live shows each airport now. Replay plays back what has been recorded (up to 24 h) at
-  10x to 200x. It starts in Replay when at least 20 minutes are recorded for the cups' airports.
+- **Live or Replay:** Live shows each airport now. Replay plays a whole day: pick **Last 24 hours** or any of
+  the previous 14 days (midnight to midnight, your time zone), at real time up to 1200x (a day in 72 s); the
+  speed menu says how long a day takes. Scrub to any time; the thin bar above the slider shows how much of the
+  day has loaded. Both pages remember the mode, day and speed.
 - **Keys:** space pauses the replay, `H` hides the controls, `T` trails, `G` ground traffic (parked and taxiing
   aircraft, off by default; they pile up in the cup, because that is where the airport is).
 - **Sliders:** plane size, spread (how big each airport's 30 nm circle is in the photo; set automatically so
@@ -94,7 +99,7 @@ with the × on its label. Cups and airports are remembered per photo; **Find cup
   ellipse that runs along the strongest edges and whose ends meet the cup's sides (the lip, not the coffee).
   Code: `src/cupDetect.ts`, `src/rimFit.ts`; labels and the airport picker: `src/cupUi.ts`; page: `src/photo3d.ts`.
 - **Options:** `?img=/photos/x.jpg` (a file in `start/public/photos/`), `?airports=SFO,LHR` (cups left to right),
-  `?mode=live|replay`, `?hours=12`, `?size=`, `?spread=`, `?alt=`, `?speed=`, `?debug` (draws the fitted rims).
+  `?mode=live|replay`, `?day=recent|YYYY-MM-DD`, `?speed=600`, `?size=`, `?spread=`, `?alt=`, `?debug` (draws the fitted rims).
 
 ### Data for any airport
 
@@ -107,7 +112,14 @@ with the × on its label. Cups and airports are remembered per photo; **Find cup
 - **`GET /live?airports=KSFO,KOAK`** returns each airport's newest recorded frame (at most a minute old);
   **`GET /history?hours=24&airports=KSFO,KOAK`** returns the recording, one tagged NDJSON line per frame. Without
   `airports`, `/history` still returns SFO only, untagged, for the headset app.
-- `/history` also tries adsb.lol's half-hour heatmap archive for older traffic (decoded once per slice for all
+- **Previous days come from adsb.lol's daily archive on GitHub** (`github.com/adsblol/globe_history_<year>`,
+  one release per UTC day, published 3-4 h after midnight UTC). The first part of each release's tar starts with
+  that day's 48 half-hour heatmap slices; `start/archive.ts` finds them with small range requests (index cached
+  in `recordings/heatmap/archive/`) and downloads only the slices a request needs (~17 MB each, so a whole
+  day is ~800 MB the first time, about two minutes). Each slice is decoded once for all requested airports and
+  cached per airport (~12 MB per airport-day, kept 30 days). The page loads a day in 2-hour chunks and starts
+  playing after the first one. `GET /history?from=<ms>&to=<ms>&step=30&airports=...` takes any window up to 26 h.
+- For today (not archived yet), `/history` tries adsb.lol's live heatmap host (decoded once per slice for all
   requested airports, cached in `recordings/heatmap/`). On 2026-11-27 adsb.lol blocked this machine's network
   from that archive ("access blocked"); the server notices and uses local recordings only for 30 min at a time.
   So replay holds what the dev server (or `npm run record`) has recorded: leave it running to build up history.

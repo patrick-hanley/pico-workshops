@@ -1,19 +1,18 @@
 // Photo overlay: drop in a photo with one or more cups in it. Every cup is found automatically, with its
 // rim (cupDetect.ts), and becomes an airport of your choice; that airport's traffic flies over the cup,
-// live or replayed, with the opening as the airport. Same 3D aircraft models, liveries and geo mapping
+// live or replayed from any of the last 14 days (trafficControl.ts), with the opening as the airport. Same 3D aircraft models, liveries and geo mapping
 // as the preview page; the photo is the backdrop.
 //
 // Open http://localhost:5306/photo.html while `npm run dev` runs. URL options:
 //   ?img=/photos/mine.jpg   load a photo from public/ instead of picking one
 //   ?airports=SFO,OAK       airports for the cups, left to right (default SFO, OAK, SJC, ...)
-//   ?mode=live|replay  ?hours=24  ?size=1.2  ?spread=1  ?alt=6  ?speed=100  ?debug (draw the fitted rims)
+//   ?mode=live|replay  ?day=recent|YYYY-MM-DD  ?speed=120  ?size=1.2  ?spread=1  ?alt=6  ?debug (draw the fitted rims)
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import '@pico/theme/pico.css'
 import './stage.css'
 import { toDiorama, trackToYaw, type LatLon } from './geo.ts'
-import { decodeTaggedFrame, flightsAt, frameIndexAt } from './replay.ts'
-import { extrapolate } from './flights.ts'
+import { TrafficControl } from './trafficControl.ts'
 import { buildPlane, loadFamilies, planeLength } from './planeFactory.ts'
 import type { TypeInfo } from './aircraftTypes.ts'
 import { aircraftKind } from './aircraftKind.ts'
@@ -23,17 +22,13 @@ import { ellipseToView, type Ellipse } from './rimFit.ts'
 import { cupAt, detectCups, preloadDetector, type FoundCup } from './cupDetect.ts'
 import { airportByCode, defaultAirportFor, type Airport } from './airports.ts'
 import { cupLabel, pickerOpen, type CupLabel } from './cupUi.ts'
-import type { Flight, ReplayFrame } from './types.ts'
+import type { Flight } from './types.ts'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const params = new URLSearchParams(location.search)
-const HOURS = Math.min(24, Math.max(1, Number(params.get('hours') ?? 24)))
-const MAX_GAP_MS = 60_000
 const TRAIL_MS = 300_000 // time of trail behind each aircraft
 const TRAIL_STEP_MS = 10_000
 const MAX_TRAIL = Math.ceil(TRAIL_MS / TRAIL_STEP_MS) + 2
-const LIVE_POLL_MS = 3_000
-const MIN_REPLAY_MS = 20 * 60_000 // less recorded than this: start in live mode
 const MAX_CUPS = 8
 const DIORAMA_RADII_PER_CUP = 0.2 / CUP_OPENING_RADIUS_M // the 30 nm circle, in cup-opening radii, at spread 1
 
@@ -63,12 +58,6 @@ if (pref.get('p6-ground') === '1') groundOn.checked = true
 if (params.has('ground')) groundOn.checked = params.get('ground') !== '0'
 trailsOn.addEventListener('change', () => pref.set('p6-trails', trailsOn.checked ? '1' : '0'))
 groundOn.addEventListener('change', () => pref.set('p6-ground', groundOn.checked ? '1' : '0'))
-const speedSel = $<HTMLSelectElement>('speed')
-if (params.has('speed') && Number.isFinite(Number(params.get('speed')))) { // snap ?speed= to the nearest offered speed
-  const want = Number(params.get('speed'))
-  const opts = [...speedSel.options].map((x) => Number(x.value))
-  speedSel.value = String(opts.reduce((best, v) => (Math.abs(v - want) < Math.abs(best - want) ? v : best)))
-}
 const setStatus = (html: string) => { statusEl.innerHTML = html }
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 
@@ -132,7 +121,7 @@ function changeAirport(c: Cup, a: Airport) {
   c.label.setAirport(a)
   placeLabels()
   saveCups()
-  void ensureTraffic()
+  traffic.airportsChanged()
 }
 
 // Labels go under their cup unless that covers another cup or label; then above it, then wherever
@@ -317,7 +306,7 @@ function afterCupsChanged() {
   layout()
   autoSpread()
   flashRims()
-  void ensureTraffic()
+  traffic.airportsChanged()
 }
 
 hit.addEventListener('click', (e) => {
@@ -369,140 +358,18 @@ addEventListener('drop', (e) => {
 addEventListener('resize', layout)
 if (params.get('img')) loadPhoto(params.get('img')!, params.get('img')!)
 
-// ---------------------------------------------------------------- traffic: replay and live
-interface Traffic { frames: ReplayFrame[]; live: { flights: Flight[]; at: number } | null; loading: boolean; loadedAt: number; failed: string }
-const traffic = new Map<string, Traffic>() // by ICAO code
-let mode: 'live' | 'replay' = params.get('mode') === 'replay' ? 'replay' : 'live'
-let modeChosen = params.has('mode')
-let span = { start: 0, end: 0 }
-let simTime = Date.now()
-let playing = true
-
-const trafficFor = (icao: string) => {
-  let t = traffic.get(icao)
-  if (!t) { t = { frames: [], live: null, loading: false, loadedAt: 0, failed: '' }; traffic.set(icao, t) }
-  return t
-}
-
-function recomputeSpan() {
-  let start = Infinity, end = -Infinity
-  for (const c of cups) {
-    const f = trafficFor(c.airport.icao).frames
-    if (!f.length) continue
-    start = Math.min(start, f[0].t)
-    end = Math.max(end, f.at(-1)!.t)
-  }
-  span = Number.isFinite(start) ? { start, end } : { start: 0, end: 0 }
-  if (span.end && (simTime < span.start || simTime > span.end)) simTime = span.start
-  const have = span.end - span.start
-  $<HTMLButtonElement>('mode-replay').disabled = have <= 0
-  $('range').textContent = have > 0
-    ? `${fmtTime(span.start, true)} to ${fmtTime(span.end, true)} (${fmtSpan(have)} recorded)`
-    : ''
-  if (!modeChosen) setMode(have >= MIN_REPLAY_MS ? 'replay' : 'live', false)
-  paintModeNote()
-}
-
-// Loads replay history for every cup's airport that doesn't have it yet (one request for all of them).
-async function ensureTraffic() {
-  // Load each airport once; retry one that came back empty or failed after a few minutes (more is recorded by then).
-  const need = [...new Set(cups.map((c) => c.airport.icao))].filter((icao) => {
-    const t = trafficFor(icao)
-    return !t.loading && (!t.loadedAt || (!t.frames.length && Date.now() - t.loadedAt > 5 * 60_000))
-  })
-  if (!need.length) { recomputeSpan(); return }
-  for (const icao of need) trafficFor(icao).loading = true
-  paintModeNote()
-  try {
-    const res = await fetch(`/history?hours=${HOURS}&step=${HOURS > 6 ? 30 : 10}&ground=1&airports=${need.join(',')}`)
-    if (!res.ok) throw new Error(`history HTTP ${res.status}: ${await res.text()}`)
-    const got = new Map<string, ReplayFrame[]>(need.map((icao) => [icao, []]))
-    for (const line of (await res.text()).split('\n')) {
-      const d = line ? decodeTaggedFrame(line) : null
-      if (d) got.get(d.airport)?.push(d.frame)
-    }
-    for (const [icao, frames] of got) Object.assign(trafficFor(icao), { frames, loading: false, loadedAt: Date.now(), failed: '' })
-  } catch (err) {
-    for (const icao of need) Object.assign(trafficFor(icao), { loading: false, loadedAt: Date.now(), failed: err instanceof Error ? err.message : String(err) })
-  }
-  recomputeSpan()
-}
-
-// Live: the dev server's recorder is the only thing that calls adsb.lol; we read its newest frames.
-let livePollAt = 0
-let liveInFlight = false
-async function pollLive(now: number) {
-  if (mode !== 'live' || now < livePollAt || !cups.length || liveInFlight) return
-  livePollAt = now + LIVE_POLL_MS
-  liveInFlight = true
-  try {
-    const res = await fetch(`/live?airports=${[...new Set(cups.map((c) => c.airport.icao))].join(',')}`)
-    if (!res.ok) return
-    for (const line of (await res.text()).split('\n')) {
-      const d = line ? decodeTaggedFrame(line) : null
-      if (d) trafficFor(d.airport).live = { flights: d.frame.flights, at: d.frame.t }
-    }
-  } catch { /* keep the last frames; they are dead-reckoned for up to 30 s */ } finally {
-    liveInFlight = false
-  }
-}
-
-function flightsFor(icao: string): Flight[] {
-  const t = trafficFor(icao)
-  if (mode === 'live') {
-    if (!t.live || Date.now() - t.live.at > 120_000) return [] // the recorder has nothing newer: don't freeze old planes
-    const dt = (Date.now() - t.live.at) / 1000
-    return t.live.flights.map((f) => extrapolate(f, dt))
-  }
-  const f = t.frames
-  if (!f.length || simTime < f[0].t || simTime > f.at(-1)!.t + MAX_GAP_MS) return []
-  return flightsAt(f, simTime, MAX_GAP_MS)
-}
-
-function advance(time: number, dtMs: number): number {
-  if (!span.end) return time
-  let t = time + dtMs
-  if (t >= span.end) return span.start // loop
-  // Skip stretches where no cup has data (recording gaps).
-  let nextData = Infinity
-  let inData = false
-  for (const icao of new Set(cups.map((c) => c.airport.icao))) {
-    const f = trafficFor(icao).frames
-    const i = frameIndexAt(f, t)
-    if (i >= 0 && f[i + 1] && f[i + 1].t - f[i].t <= MAX_GAP_MS) inData = true
-    else if (f[i + 1]) nextData = Math.min(nextData, f[i + 1].t)
-  }
-  if (!inData && Number.isFinite(nextData)) t = nextData
-  return t
-}
-
-function setMode(m: 'live' | 'replay', byUser = true) {
-  if (byUser) modeChosen = true
-  if (m === 'replay' && !(span.end > span.start)) m = 'live'
-  if (m !== mode) for (const c of cups) for (const p of c.planes.values()) p.pts.length = 0
-  mode = m
-  $('mode-live').setAttribute('aria-pressed', String(m === 'live'))
-  $('mode-replay').setAttribute('aria-pressed', String(m === 'replay'))
-  $('replay-controls').classList.toggle('hidden', m !== 'replay')
-  livePollAt = 0
-  paintModeNote()
-}
-$('mode-live').addEventListener('click', () => setMode('live'))
-$('mode-replay').addEventListener('click', () => setMode('replay'))
-
-function paintModeNote() {
-  const loading = cups.some((c) => trafficFor(c.airport.icao).loading)
-  const failed = cups.map((c) => trafficFor(c.airport.icao).failed).find(Boolean)
-  const have = span.end - span.start
-  let note = ''
-  if (loading) note = 'Loading recorded traffic…'
-  else if (failed) note = `Recorded traffic did not load: ${failed}`
-  else if (mode === 'live') note = have > 0 ? `Replay has ${fmtSpan(have)} recorded so far.` : 'Nothing recorded yet for these airports. The dev server records them from now on, so replay fills in while it runs.'
-  $('mode-note').textContent = note
-}
-
-const fmtTime = (t: number, withDay = false) => new Date(t).toLocaleString([], withDay ? { weekday: 'short', hour: 'numeric', minute: '2-digit' } : { hour: 'numeric', minute: '2-digit' })
-const fmtSpan = (ms: number) => (ms >= 3_600_000 ? `${(ms / 3_600_000).toFixed(ms >= 36_000_000 ? 0 : 1)} h` : `${Math.max(1, Math.round(ms / 60_000))} min`)
+// ---------------------------------------------------------------- traffic: live, or replay of any recent day
+const traffic = new TrafficControl({
+  panel: $('traffic'),
+  airports: () => cups.map((c) => c.airport),
+  store: 'p6-photo-traffic',
+  defaults: {
+    mode: params.get('mode') === 'live' ? 'live' : 'replay',
+    day: params.get('day') ?? undefined,
+    speed: params.has('speed') ? Number(params.get('speed')) : undefined,
+  },
+  onSeek: () => { for (const c of cups) for (const p of c.planes.values()) p.pts.length = 0 },
+})
 
 // ---------------------------------------------------------------- drawing aircraft
 function makePlane(c: Cup, f: Flight): Plane {
@@ -531,7 +398,7 @@ function updateCup(c: Cup, now: number) {
     const d = toDiorama(lat, lon, altFt, alt, origin)
     return new THREE.Vector3(d.x * spread * pxPerM, d.y * pxPerM, d.z * spread * pxPerM)
   }
-  const flights = flightsFor(c.airport.icao).filter((f) => (groundOn.checked || !f.onGround) && aircraftKind(f.type, f.category) !== 'vehicle')
+  const flights = traffic.flights(c.airport.icao).filter((f) => (groundOn.checked || !f.onGround) && aircraftKind(f.type, f.category) !== 'vehicle')
   const seen = new Set<string>()
   for (const f of flights) {
     let p = c.planes.get(f.hex)
@@ -566,7 +433,7 @@ function updateCup(c: Cup, now: number) {
   for (const hex of [...c.planes.keys()]) if (!seen.has(hex)) dropPlane(c, hex)
   if (seen.size !== c.shown) {
     c.shown = seen.size
-    c.label.setMeta(seen.size ? `${seen.size} aircraft${groundOn.checked ? '' : ' in flight'}` : 'no aircraft right now')
+    c.label.setMeta(seen.size ? `${seen.size} aircraft${groundOn.checked ? '' : ' in flight'}` : 'no aircraft')
   }
 }
 
@@ -594,23 +461,6 @@ function renderCups() {
 }
 
 // ---------------------------------------------------------------- controls
-let scrubbing = false
-const scrub = $<HTMLInputElement>('scrub')
-scrub.addEventListener('pointerdown', () => { scrubbing = true })
-addEventListener('pointerup', () => { scrubbing = false })
-scrub.addEventListener('input', () => {
-  if (!span.end) return
-  simTime = span.start + (Number(scrub.value) / 1000) * (span.end - span.start)
-  for (const c of cups) for (const p of c.planes.values()) p.pts.length = 0
-})
-const playBtn = $<HTMLButtonElement>('play')
-const setPlaying = (p: boolean) => {
-  playing = p
-  playBtn.setAttribute('aria-label', p ? 'Pause' : 'Play')
-  $('icon-pause').classList.toggle('hidden', !p)
-  $('icon-play').classList.toggle('hidden', p)
-}
-playBtn.addEventListener('click', () => setPlaying(!playing))
 for (const [k, label] of [['size', 'v-size'], ['spread', 'v-spread'], ['alt', 'v-alt'], ['rot', 'v-rot']] as const) {
   const show = () => { $(label).textContent = `${k === 'rot' ? ui[k].value : Number(ui[k].value).toFixed(k === 'alt' ? 0 : 2).replace(/\.?0+$/, '')}${k === 'rot' ? '°' : '×'}` }
   ui[k].addEventListener('input', show)
@@ -621,7 +471,7 @@ ui.spread.addEventListener('keydown', () => { spreadTouched = true })
 addEventListener('keydown', (e) => {
   if ((e.target as HTMLElement).closest('input[type="text"], select') || pickerOpen()) return
   const key = e.key.toLowerCase()
-  if (e.code === 'Space' && !(e.target as HTMLElement).closest('button')) { e.preventDefault(); setPlaying(!playing) }
+  if (e.code === 'Space' && !(e.target as HTMLElement).closest('button')) { e.preventDefault(); traffic.togglePlay() }
   else if (key === 'h') for (const id of ['panel', 'status', 'labels']) $(id).classList.toggle('hidden')
   else if (key === 'r' && photo.src) void findCups(false)
   else if (key === 'g') { groundOn.checked = !groundOn.checked; groundOn.dispatchEvent(new Event('change')) }
@@ -635,18 +485,15 @@ renderer.setAnimationLoop((nowPerf) => {
   const dt = Math.min(nowPerf - prev, 100)
   prev = nowPerf
   if (!cups.length) { renderer.clear(); drawMarks(); return }
-  void pollLive(nowPerf)
-  if (mode === 'replay' && playing && !scrubbing) simTime = advance(simTime, dt * Number(speedSel.value))
-  const now = mode === 'live' ? Date.now() : simTime
+  traffic.tick(dt)
+  const now = traffic.now()
   for (const c of cups) updateCup(c, now)
   renderCups()
   if (flashUntil > performance.now() - 700 || params.has('debug')) drawMarks()
   if (nowPerf - lastHud > 250) {
     lastHud = nowPerf
     const total = cups.reduce((n, c) => n + Math.max(0, c.shown), 0)
-    $('clock').textContent = mode === 'live' ? `Live · ${fmtTime(Date.now())}` : new Date(simTime).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
-    $('count').textContent = `${total} aircraft over ${cups.length} ${cups.length === 1 ? 'cup' : 'cups'}`
-    if (mode === 'replay' && !scrubbing && span.end > span.start) scrub.value = String(Math.round(((simTime - span.start) / (span.end - span.start)) * 1000))
+    traffic.setCount(`${total} aircraft over ${cups.length} ${cups.length === 1 ? 'cup' : 'cups'}`)
   }
 })
 
@@ -654,6 +501,6 @@ renderer.setAnimationLoop((nowPerf) => {
 ;(window as unknown as Record<string, unknown>).__p6 = {
   renderer, scene, camera,
   cups: () => cups.map((c) => ({ airport: c.airport.iata, ellipse: c.found.ellipse as Ellipse, bottom: c.found.bottom, shown: c.shown, view: c.view })),
-  mode: () => mode,
-  span: () => span,
+  mode: () => traffic.mode,
+  time: () => traffic.now(),
 }

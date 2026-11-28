@@ -28,6 +28,7 @@
     "src",
     "vite.config.ts",
     "recorder.ts",
+    "archive.ts",
     "history.ts"
   ]
 }

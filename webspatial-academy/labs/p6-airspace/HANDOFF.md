@@ -2,6 +2,13 @@
 
 Read this first when resuming. The app lives in `start/`; helper scripts in `tools/`.
 
+## Done: replay any of the last 14 days (2026-11-27)
+
+- Both pages: Live / Replay panel (`src/trafficControl.ts`): Last 24 hours or a previous day, 1x-1200x, scrub,
+  loads in 2 h chunks. Data for finished days: `start/archive.ts` reads adsb.lol's daily GitHub release with
+  range requests (works although adsb.lol's own history host blocks this network).
+- Verified: Nov 26 (local day) for SFO, OAK and LHR loads fully and plays on both pages; 68 tests, build.
+
 ## Done: many cups, one airport each (2026-11-27)
 
 Plan: `docs/plans/2026-11-27-001-feat-p6-multi-cup-airports-plan.md` (repo root). Details in README, sections

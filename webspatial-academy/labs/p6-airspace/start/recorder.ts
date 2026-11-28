@@ -99,12 +99,14 @@ function holdsLock(): boolean {
   return false
 }
 
-// Deletes recordings and cached history slices older than KEEP_DAYS (both are named YYYY-MM-DD...).
+// Deletes recordings older than KEEP_DAYS and cached history (per-airport decoded slices, archive indexes)
+// older than KEEP_HISTORY_DAYS. All are named YYYY-MM-DD...
+const KEEP_HISTORY_DAYS = 30
 async function prune() {
-  const cutoff = new Date(Date.now() - KEEP_DAYS * 86_400_000).toISOString().slice(0, 10)
-  for (const dir of [RECORD_DIR, join(RECORD_DIR, 'heatmap')]) {
+  const day = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10)
+  for (const [dir, cutoff] of [[RECORD_DIR, day(KEEP_DAYS)], [join(RECORD_DIR, 'heatmap'), day(KEEP_HISTORY_DAYS)], [join(RECORD_DIR, 'heatmap', 'archive'), day(KEEP_HISTORY_DAYS)]] as const) {
     for (const name of await readdir(dir).catch(() => [] as string[])) {
-      if (/^\d{4}-\d{2}-\d{2}.*\.ndjson$/.test(name) && name.slice(0, 10) < cutoff) await unlink(join(dir, name))
+      if (/^\d{4}-\d{2}-\d{2}.*\.(ndjson|json)$/.test(name) && name.slice(0, 10) < cutoff) await unlink(join(dir, name))
     }
   }
 }

@@ -59,26 +59,7 @@
 
     <aside class="panel hidden" id="panel" aria-label="Playback and overlay">
       <section aria-label="Traffic">
-        <div class="seg" role="group" aria-label="Traffic source">
-          <button id="mode-live" type="button" aria-pressed="true">Live</button>
-          <button id="mode-replay" type="button" aria-pressed="false">Replay</button>
-        </div>
-        <p class="clock" id="clock" style="margin-top:12px">Live</p>
-        <p class="count" id="count"></p>
-        <div id="replay-controls" class="hidden">
-          <div class="row" style="margin-top:10px">
-            <button class="btn icon" id="play" type="button" aria-label="Pause">
-              <svg id="icon-pause" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="2.5" width="3" height="11" rx="1"/><rect x="9.5" y="2.5" width="3" height="11" rx="1"/></svg>
-              <svg id="icon-play" class="hidden" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4.5 2.8v10.4a.8.8 0 0 0 1.2.7l8.3-5.2a.8.8 0 0 0 0-1.4L5.7 2.1a.8.8 0 0 0-1.2.7z"/></svg>
-            </button>
-            <select id="speed" class="grow" aria-label="Playback speed">
-              <option value="10">10× speed</option><option value="30">30×</option><option value="60">60×</option><option value="100" selected>100×</option><option value="200">200×</option>
-            </select>
-          </div>
-          <input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Time in the recording" />
-          <p class="note" id="range"></p>
-        </div>
-        <p class="note" id="mode-note"></p>
+        <div id="traffic"></div>
       </section>
 
       <section aria-labelledby="h-cups">

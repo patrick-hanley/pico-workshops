@@ -81,8 +81,10 @@ html, body {
   text-transform: uppercase;
 }
 .panel section + section { padding-top: 16px; border-top: 1px solid var(--stage-line); }
+.seg + .clock { margin-top: 12px; }
 .clock { margin: 0; font: 600 18px/1.2 var(--pico-font-display); font-variant-numeric: tabular-nums; letter-spacing: -0.005em; }
 .count { margin: 2px 0 0; color: var(--pico-ink-dim); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.note:empty, .count:empty { display: none; }
 .note { margin: 8px 0 0; color: var(--pico-ink-faint); font-size: 12px; line-height: 1.45; }
 
 /* segmented control (Live / Replay) */
@@ -141,6 +143,10 @@ input[type="range"] {
   accent-color: var(--pico-accent);
   cursor: pointer;
 }
+.traffic-replay .field { margin-top: 14px; }
+.scrub { margin-top: 8px; }
+.scrub input[type="range"] { margin: 0; }
+.scrub-loaded { height: 3px; margin: 0 2px; border-radius: 2px; background: color-mix(in srgb, var(--pico-accent) 45%, transparent); transition: width 400ms var(--pico-ease); }
 select {
   width: 100%;
   min-height: 32px;
