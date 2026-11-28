@@ -137,6 +137,7 @@ Each aircraft is drawn as its real type, in its airline's colours, at its real r
 - `npm test`: unit tests (Node's built-in runner)
 - `npm run build`: typecheck + production build
 - `npm run record`: record traffic without the app (one recorder per machine; `caffeinate -i npm run record` on a laptop)
+- `node ../tools/sync-landing.mjs`: after editing this README, copy it to the repo's `.github/README.md` (the fork's GitHub front page)
 
 Recordings live in `start/recordings/` (git-ignored, pruned after 3 days). Data: adsb.lol (ODbL);
 shoreline: Natural Earth.
