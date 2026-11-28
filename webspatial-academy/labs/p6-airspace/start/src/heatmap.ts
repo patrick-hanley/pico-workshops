@@ -68,7 +68,7 @@ export function decodeHeatmapRegions(bytes: Uint8Array, regions: Record<string, 
     if (t === null) continue // index table before the first marker
     const hu = h >>> 0
     const hex = (hu & 0x1000000 ? '~' : '') + (hu & 0xffffff).toString(16).padStart(6, '0')
-    if (lat & CALLSIGN_BIT) {
+    if (lat >= CALLSIGN_BIT) { // a real latitude is at most 90e6; negative (southern) ones must not match
       const cs = text.decode(bytes.subarray(o + 8, o + 16)).replace(/\0.*$/s, '').trim()
       if (cs) callsigns.set(hex, cs)
       continue

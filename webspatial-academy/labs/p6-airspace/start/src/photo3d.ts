@@ -166,6 +166,7 @@ function dropPlane(c: Cup, hex: string) {
   const p = c.planes.get(hex)!
   c.world.remove(p.obj, p.line)
   p.line.geometry.dispose()
+  ;(p.line.material as THREE.Material).dispose()
   c.planes.delete(hex)
 }
 
@@ -215,7 +216,11 @@ function loadSaved(): (FoundCup & { airport: string })[] | null {
 
 // Spread: keep neighbouring cups' 30 nm circles from piling on top of each other (unless the user set it).
 function autoSpread() {
-  if (spreadTouched || cups.length < 2) return
+  if (spreadTouched) return
+  if (cups.length < 2) {
+    if (ui.spread.value !== '1') { ui.spread.value = '1'; ui.spread.dispatchEvent(new Event('input')) }
+    return
+  }
   const w = W()
   let s = 1
   for (const a of cups) for (const b of cups) {
@@ -270,8 +275,9 @@ const flashRims = () => { flashUntil = performance.now() + 1800 }
 
 // ---------------------------------------------------------------- finding cups
 let detecting = false
+let detectRun = 0 // a newer photo or "Find cups again" makes older detection results stale
 async function findCups(useSaved: boolean) {
-  if (detecting) return
+  const run = ++detectRun
   clearCups()
   const fromUrl = (params.get('airports') ?? '').split(',').map((c) => airportByCode(c)).filter((a): a is Airport => !!a)
   const saved = useSaved ? loadSaved() : null
@@ -285,16 +291,23 @@ async function findCups(useSaved: boolean) {
   setStatus('Looking for cups…')
   try {
     const found = await detectCups(photo)
-    found.forEach((f, i) => addCup(f, fromUrl[i]))
-    if (!found.length) setStatus('No cups found. <strong>Click a cup</strong> in the photo to add it.')
+    if (run !== detectRun) return
+    // Cups clicked in by hand while the detector ran stay; skip detections of the same cups.
+    const fresh = found.filter((f) => !cups.some((c) => Math.abs(c.found.ellipse.cx - f.ellipse.cx) < Math.max(c.found.ellipse.a, f.ellipse.a)))
+    fresh.forEach((f, i) => addCup(f, fromUrl[i]))
+    if (!cups.length) setStatus('No cups found. <strong>Click a cup</strong> in the photo to add it.')
+    else if (found.length > MAX_CUPS) setStatus(`Found ${found.length} cups; showing the first ${MAX_CUPS}.`)
     else setStatus('')
   } catch (err) {
+    if (run !== detectRun) return
     setStatus(`The cup finder could not load (${esc(err instanceof Error ? err.message : String(err))}). <strong>Click a cup</strong> to add it by hand.`)
   } finally {
-    detecting = false
-    $<HTMLButtonElement>('redetect').disabled = false
+    if (run === detectRun) {
+      detecting = false
+      $<HTMLButtonElement>('redetect').disabled = false
+    }
   }
-  afterCupsChanged()
+  if (run === detectRun) afterCupsChanged()
 }
 
 function afterCupsChanged() {
@@ -318,8 +331,8 @@ hit.addEventListener('click', (e) => {
   if (onCup) return
   const found = cupAt(photo, fx, fy)
   if (!found) { setStatus('No cup rim found there. Try clicking the middle of the cup.'); return }
-  addCup(found, airportByCode((params.get('airports') ?? '').split(',')[cups.length]) ?? undefined)
-  setStatus('')
+  if (!addCup(found, airportByCode((params.get('airports') ?? '').split(',')[cups.length]) ?? undefined)) return
+  setStatus(detecting ? 'Looking for cups…' : '')
   afterCupsChanged()
 })
 $('redetect').addEventListener('click', () => void findCups(false))
@@ -355,7 +368,7 @@ addEventListener('resize', layout)
 if (params.get('img')) loadPhoto(params.get('img')!, params.get('img')!)
 
 // ---------------------------------------------------------------- traffic: replay and live
-interface Traffic { frames: ReplayFrame[]; live: { flights: Flight[]; at: number } | null; loading: boolean; failed: string }
+interface Traffic { frames: ReplayFrame[]; live: { flights: Flight[]; at: number } | null; loading: boolean; loadedAt: number; failed: string }
 const traffic = new Map<string, Traffic>() // by ICAO code
 let mode: 'live' | 'replay' = params.get('mode') === 'replay' ? 'replay' : 'live'
 let modeChosen = params.has('mode')
@@ -365,7 +378,7 @@ let playing = true
 
 const trafficFor = (icao: string) => {
   let t = traffic.get(icao)
-  if (!t) { t = { frames: [], live: null, loading: false, failed: '' }; traffic.set(icao, t) }
+  if (!t) { t = { frames: [], live: null, loading: false, loadedAt: 0, failed: '' }; traffic.set(icao, t) }
   return t
 }
 
@@ -390,7 +403,11 @@ function recomputeSpan() {
 
 // Loads replay history for every cup's airport that doesn't have it yet (one request for all of them).
 async function ensureTraffic() {
-  const need = [...new Set(cups.map((c) => c.airport.icao))].filter((icao) => { const t = trafficFor(icao); return !t.frames.length && !t.loading })
+  // Load each airport once; retry one that came back empty or failed after a few minutes (more is recorded by then).
+  const need = [...new Set(cups.map((c) => c.airport.icao))].filter((icao) => {
+    const t = trafficFor(icao)
+    return !t.loading && (!t.loadedAt || (!t.frames.length && Date.now() - t.loadedAt > 5 * 60_000))
+  })
   if (!need.length) { recomputeSpan(); return }
   for (const icao of need) trafficFor(icao).loading = true
   paintModeNote()
@@ -402,18 +419,20 @@ async function ensureTraffic() {
       const d = line ? decodeTaggedFrame(line) : null
       if (d) got.get(d.airport)?.push(d.frame)
     }
-    for (const [icao, frames] of got) Object.assign(trafficFor(icao), { frames, loading: false, failed: '' })
+    for (const [icao, frames] of got) Object.assign(trafficFor(icao), { frames, loading: false, loadedAt: Date.now(), failed: '' })
   } catch (err) {
-    for (const icao of need) Object.assign(trafficFor(icao), { loading: false, failed: err instanceof Error ? err.message : String(err) })
+    for (const icao of need) Object.assign(trafficFor(icao), { loading: false, loadedAt: Date.now(), failed: err instanceof Error ? err.message : String(err) })
   }
   recomputeSpan()
 }
 
 // Live: the dev server's recorder is the only thing that calls adsb.lol; we read its newest frames.
 let livePollAt = 0
+let liveInFlight = false
 async function pollLive(now: number) {
-  if (mode !== 'live' || now < livePollAt || !cups.length) return
+  if (mode !== 'live' || now < livePollAt || !cups.length || liveInFlight) return
   livePollAt = now + LIVE_POLL_MS
+  liveInFlight = true
   try {
     const res = await fetch(`/live?airports=${[...new Set(cups.map((c) => c.airport.icao))].join(',')}`)
     if (!res.ok) return
@@ -421,13 +440,15 @@ async function pollLive(now: number) {
       const d = line ? decodeTaggedFrame(line) : null
       if (d) trafficFor(d.airport).live = { flights: d.frame.flights, at: d.frame.t }
     }
-  } catch { /* keep the last frames; they are dead-reckoned for up to 30 s */ }
+  } catch { /* keep the last frames; they are dead-reckoned for up to 30 s */ } finally {
+    liveInFlight = false
+  }
 }
 
 function flightsFor(icao: string): Flight[] {
   const t = trafficFor(icao)
   if (mode === 'live') {
-    if (!t.live) return []
+    if (!t.live || Date.now() - t.live.at > 120_000) return [] // the recorder has nothing newer: don't freeze old planes
     const dt = (Date.now() - t.live.at) / 1000
     return t.live.flights.map((f) => extrapolate(f, dt))
   }

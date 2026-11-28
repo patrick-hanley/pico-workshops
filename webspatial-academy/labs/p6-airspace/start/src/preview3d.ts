@@ -196,10 +196,12 @@ const live = new Map<string, { flights: Flight[]; at: number }>()
 const startedAt = Date.now()
 let livePollAt = 0
 let liveOk = false
+let liveInFlight = false
 
 async function pollLive(now: number) {
-  if (DEMO || now < livePollAt || !cups.length) return
+  if (DEMO || now < livePollAt || !cups.length || liveInFlight) return
   livePollAt = now + LIVE_POLL_MS
+  liveInFlight = true
   try {
     const res = await fetch(`/live?airports=${[...new Set(cups.map((c) => c.airport.icao))].join(',')}`)
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -210,6 +212,8 @@ async function pollLive(now: number) {
     liveOk = true
   } catch {
     liveOk = false
+  } finally {
+    liveInFlight = false
   }
 }
 

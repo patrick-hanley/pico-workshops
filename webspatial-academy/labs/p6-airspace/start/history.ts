@@ -8,7 +8,7 @@
 // the newest half hour, which has no slice yet, comes from our own recorder (recorder.ts).
 import { gunzipSync } from 'node:zlib'
 import { execFile } from 'node:child_process'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { decodeHeatmapRegions, sliceOf, sliceUrl } from './src/heatmap.ts'
@@ -81,7 +81,12 @@ async function downloadAndDecode(day: string, slice: number, key: string, missin
   if (bytes[0] === 0x1f && bytes[1] === 0x8b) bytes = gunzipSync(bytes)
   const decoded = decodeHeatmapRegions(bytes, Object.fromEntries(missing.map((a) => [a.icao, a])))
   await mkdir(CACHE_DIR, { recursive: true })
-  for (const a of missing) await writeFile(cacheFile(key, a.icao), decoded[a.icao].map(encodeFrame).join('\n'))
+  for (const a of missing) { // write then rename, so a concurrent reader never sees half a file
+    const file = cacheFile(key, a.icao)
+    const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`
+    await writeFile(tmp, decoded[a.icao].map(encodeFrame).join('\n'))
+    await rename(tmp, file)
+  }
   return decoded
 }
 

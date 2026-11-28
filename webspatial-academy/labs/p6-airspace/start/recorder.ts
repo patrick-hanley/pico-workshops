@@ -109,13 +109,16 @@ async function prune() {
   }
 }
 
-// Starts polling; returns a stop function. Only one recorder per process, even across Vite restarts.
+// Starts polling; returns a stop function. One recorder per process, even across Vite restarts.
 // One request at a time, round-robin over the recorded airports: SFO alone every POLL_MS, several
 // airports spread so the whole machine never asks adsb.lol more than once per MIN_GAP_MS. A newly
 // watched airport goes to the front of the queue. HTTP 429 (rate limited) pauses everything, longer each time.
 export function startRecorder(log: (msg: string) => void = () => {}): () => void {
+  // Vite restarts (config edits) start the new server before closing the old one: hand over by
+  // stopping the old recorder, so the code that runs is always the newest and closing the old server
+  // can't stop the new one (see `stop`, which only acts while it is the current recorder).
   const g = globalThis as { __airspaceRecorder?: () => void }
-  if (g.__airspaceRecorder) return g.__airspaceRecorder
+  g.__airspaceRecorder?.()
   let stopped = false
   let failures = 0
   let saved = 0
@@ -162,6 +165,7 @@ export function startRecorder(log: (msg: string) => void = () => {}): () => void
   const stop = () => {
     stopped = true
     clearTimeout(timer)
+    if (g.__airspaceRecorder !== stop) return
     try {
       if (readFileSync(LOCK, 'utf8') === String(process.pid)) unlinkSync(LOCK)
     } catch {}
@@ -171,24 +175,30 @@ export function startRecorder(log: (msg: string) => void = () => {}): () => void
   return stop
 }
 
-// The newest frame recorded for an airport (read from the end of its file), for the live view.
+// The newest frame recorded for an airport (read from the end of its file), for the live view. Looks in
+// yesterday's file too, for the first minutes after UTC midnight, and skips a half-written last line.
 export async function readLatest(icao = SFO_ICAO, maxAgeMs = 60_000): Promise<ReplayFrame | null> {
-  const file = dayFile(Date.now(), icao)
-  let fh
-  try {
-    fh = await open(file, 'r')
-    const { size } = await fh.stat()
-    const len = Math.min(size, 256 * 1024)
-    const buf = Buffer.alloc(len)
-    await fh.read(buf, 0, len, size - len)
-    const lines = buf.toString('utf8').trimEnd().split('\n')
-    const frame = decodeFrame(lines.at(-1) ?? '')
-    return frame && Date.now() - frame.t <= maxAgeMs ? frame : null
-  } catch {
-    return null
-  } finally {
-    await fh?.close()
+  const now = Date.now()
+  for (const file of new Set([dayFile(now, icao), dayFile(now - maxAgeMs, icao)])) {
+    let fh
+    try {
+      fh = await open(file, 'r')
+      const { size } = await fh.stat()
+      const len = Math.min(size, 256 * 1024)
+      const buf = Buffer.alloc(len)
+      await fh.read(buf, 0, len, size - len)
+      const lines = buf.toString('utf8').trimEnd().split('\n')
+      for (let i = lines.length - 1; i >= Math.max(0, lines.length - 3); i--) {
+        const frame = decodeFrame(lines[i])
+        if (frame) return now - frame.t <= maxAgeMs ? frame : null
+      }
+    } catch {
+      /* no file yet */
+    } finally {
+      await fh?.close()
+    }
   }
+  return null
 }
 
 // Frames the recorder saved for an airport between `from` and `to` (epoch ms), unsorted.

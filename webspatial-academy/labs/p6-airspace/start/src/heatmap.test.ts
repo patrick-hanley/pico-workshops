@@ -88,6 +88,15 @@ test('decodeHeatmapRegions splits one slice between airports and gets headings r
   assert.equal(lhr.altFt, 124 * 25)
 })
 
+test('southern-hemisphere positions are positions, not callsign records', () => {
+  const t0 = Date.parse('2026-09-25T02:30:00Z')
+  const parts = [marker(t0), record(0x7c1234, -33_946_000, 151_177_000, 120, 1800)] // at Sydney
+  const bytes = new Uint8Array(parts.length * 16)
+  parts.forEach((p, i) => bytes.set(p, i * 16))
+  const out = decodeHeatmapRegions(bytes, { YSSY: { lat: -33.94609, lon: 151.17722 } })
+  assert.equal(out.YSSY[0]?.flights[0]?.hex, '7c1234')
+})
+
 // The real slice saved during research (15 MB); skipped when it is not on this machine.
 const REAL = process.env.HEATMAP_SAMPLE ?? ''
 test('decodeHeatmap on a real adsb.lol slice', { skip: !REAL || !existsSync(REAL) }, () => {
