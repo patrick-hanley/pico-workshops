@@ -14,7 +14,8 @@
     "p4-space-invaders/start",
     "p4-space-invaders/solution",
     "p5-capstone/template",
-    "p5-capstone/solution"
+    "p5-capstone/solution",
+    "p6-airspace/start"
   ],
   "scripts": {
     "build:all": "npm run build --workspaces --if-present",
@@ -22,5 +23,8 @@
   },
   "engines": {
     "node": ">=20.19"
+  },
+  "dependencies": {
+    "gltf-validator": "^2.0.0-dev.3.10"
   }
 }

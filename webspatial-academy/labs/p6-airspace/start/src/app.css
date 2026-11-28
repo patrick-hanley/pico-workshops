@@ -1,0 +1,452 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+html {
+  --xr-background-material: translucent;
+}
+
+body {
+  background: var(--pico-grad-hero);
+  color: var(--pico-ink);
+  font-family: var(--pico-font-body);
+}
+
+/* In the headset the window is glass; stop painting over it. The volume must stay clear. */
+html.is-spatial body,
+html[data-scene='airspace'].is-spatial body {
+  background: transparent;
+}
+
+.swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+}
+
+/* ---------- control panel (main window) ---------- */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: var(--pico-gap);
+}
+
+.panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.panel-head .pico-eyebrow {
+  margin: 0 0 4px;
+}
+
+.panel-title {
+  margin: 0;
+  font-family: var(--pico-font-display);
+  font-size: var(--pico-step-2);
+  line-height: 1.1;
+}
+
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  font-size: 0.9rem;
+  color: var(--pico-ink-dim);
+}
+
+.status-item {
+  font-family: var(--pico-font-mono);
+  font-size: 0.85rem;
+}
+
+.status-error {
+  flex-basis: 100%;
+  color: var(--pico-warn);
+  font-size: 0.8rem;
+}
+
+.panel-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(280px, 1fr);
+  grid-template-areas:
+    'map controls'
+    'map flights';
+  grid-template-rows: auto 1fr;
+  gap: 12px;
+  flex: 1;
+  min-height: 0;
+}
+
+.panel-body .pico-panel {
+  padding: 14px;
+}
+
+.map-card {
+  grid-area: map;
+}
+
+.controls {
+  grid-area: controls;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.flights {
+  grid-area: flights;
+  display: flex;
+  flex-direction: column;
+  min-height: 220px;
+}
+
+@media (max-width: 820px) {
+  .panel-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'map' 'controls' 'flights';
+    grid-template-rows: auto;
+  }
+  .flights {
+    max-height: 360px;
+  }
+}
+
+.control {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.control-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 500;
+}
+
+.control-row output {
+  font-family: var(--pico-font-mono);
+  font-size: 0.85rem;
+  color: var(--pico-ink-dim);
+}
+
+.control-ends {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.72rem;
+  color: var(--pico-ink-faint);
+}
+
+.control input[type='range'] {
+  width: 100%;
+  accent-color: var(--pico-accent);
+  min-height: 28px;
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  cursor: pointer;
+}
+
+.toggle input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--pico-accent);
+}
+
+.flights-head,
+.flight {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 0.8fr) minmax(0, 1fr) minmax(0, 0.8fr);
+  gap: 8px;
+  align-items: center;
+}
+
+.flights-head {
+  padding: 0 10px 6px;
+  border-bottom: 1px solid var(--pico-rule);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--pico-ink-faint);
+}
+
+.flight-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px 0 0;
+  list-style: none;
+}
+
+.flight {
+  width: 100%;
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--pico-ink);
+  font: 400 0.85rem/1.3 var(--pico-font-mono);
+  text-align: left;
+  cursor: pointer;
+}
+
+.flight:hover {
+  background: var(--pico-surface);
+}
+
+.flight--sel {
+  background: color-mix(in srgb, var(--pico-accent) 35%, transparent);
+}
+
+.flight-cs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flight-empty {
+  padding: 12px 10px;
+  color: var(--pico-ink-dim);
+}
+
+.attribution {
+  font-size: 0.8rem;
+  color: var(--pico-ink-faint);
+  padding-right: 200px; /* clear the runtime badge */
+}
+
+.attribution .pico-link {
+  font-size: 0.8rem;
+}
+
+/* ---------- flat map (SVG) ---------- */
+
+.flatmap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.flatmap svg {
+  display: block;
+  width: 100%;
+  max-width: 560px;
+  aspect-ratio: 1;
+  height: auto;
+}
+
+.fm-region {
+  fill: #0d1620;
+  stroke: rgba(255, 255, 255, 0.35);
+  stroke-width: 1;
+}
+
+.fm-ring {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.12);
+  stroke-width: 0.6;
+  stroke-dasharray: 3 4;
+}
+
+.fm-coast {
+  fill: none;
+  stroke: #5aa9e6;
+  stroke-width: 1.1;
+  stroke-linejoin: round;
+  opacity: 0.85;
+}
+
+.fm-runway {
+  stroke: #e8e8e8;
+  stroke-width: 2.2;
+  stroke-linecap: butt;
+}
+
+.fm-airport circle {
+  fill: #b69cff;
+}
+
+.fm-airport text,
+.fm-sfo,
+.fm-north,
+.fm-scale {
+  fill: rgba(255, 255, 255, 0.7);
+  font: 600 9px var(--pico-font-body);
+}
+
+.fm-north {
+  text-anchor: middle;
+}
+
+.ac {
+  cursor: pointer;
+}
+
+.ac-ring {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 1.2;
+}
+
+.ac-label {
+  fill: #fff;
+  font: 700 10px var(--pico-font-mono);
+  paint-order: stroke;
+  stroke: #000;
+  stroke-width: 2.5px;
+}
+
+.fm-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.75rem;
+  color: var(--pico-ink-dim);
+}
+
+.fm-legend li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* ---------- diorama volume, flat fallback ---------- */
+
+.scene-flat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  height: 100%;
+  padding: 12px;
+  overflow: auto;
+}
+
+.scene-flat .flatmap svg {
+  max-width: min(100%, calc(100vh - 120px));
+}
+
+.scene-note {
+  margin: 0;
+  max-width: 60ch;
+  text-align: center;
+  font-size: 0.85rem;
+  color: var(--pico-ink-dim);
+}
+
+/* ---------- live / replay ---------- */
+
+.replay {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: var(--pico-gap);
+}
+
+.mode-switch {
+  display: inline-flex;
+  align-self: flex-start;
+  border: 1px solid var(--pico-rule);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.seg {
+  padding: 6px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--pico-ink-dim);
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.seg--on {
+  background: var(--pico-accent);
+  color: #fff;
+}
+
+.replay-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.replay-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.replay-hours {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--pico-ink-dim);
+}
+
+.replay-hours select {
+  font: inherit;
+  padding: 4px 6px;
+  border-radius: 8px;
+}
+
+.replay-note {
+  margin: 0;
+  color: var(--pico-ink-faint);
+  font-size: 0.8rem;
+}
+
+.timeline {
+  position: relative;
+}
+
+.timeline input {
+  width: 100%;
+}
+
+.timeline-gap {
+  position: absolute;
+  top: 50%;
+  height: 6px;
+  transform: translateY(-50%);
+  background: var(--pico-warn);
+  opacity: 0.6;
+  pointer-events: none;
+  border-radius: 3px;
+}

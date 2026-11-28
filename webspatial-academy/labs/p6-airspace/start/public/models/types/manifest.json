@@ -1,0 +1,68 @@
+{
+  "narrow": {
+    "refLengthM": 37.6,
+    "spanRatio": 0.952,
+    "footprintR": 0.521,
+    "halfHeight": 0.127
+  },
+  "b757": {
+    "refLengthM": 47.3,
+    "spanRatio": 0.804,
+    "footprintR": 0.534,
+    "halfHeight": 0.107
+  },
+  "wide": {
+    "refLengthM": 62.8,
+    "spanRatio": 0.957,
+    "footprintR": 0.532,
+    "halfHeight": 0.105
+  },
+  "b747": {
+    "refLengthM": 70.7,
+    "spanRatio": 0.911,
+    "footprintR": 0.547,
+    "halfHeight": 0.104
+  },
+  "a380": {
+    "refLengthM": 72.7,
+    "spanRatio": 1.098,
+    "footprintR": 0.595,
+    "halfHeight": 0.112
+  },
+  "ejet": {
+    "refLengthM": 31.7,
+    "spanRatio": 0.904,
+    "footprintR": 0.523,
+    "halfHeight": 0.132
+  },
+  "crj": {
+    "refLengthM": 36.2,
+    "spanRatio": 0.686,
+    "footprintR": 0.514,
+    "halfHeight": 0.097
+  },
+  "turboprop": {
+    "refLengthM": 32.8,
+    "spanRatio": 0.866,
+    "footprintR": 0.5,
+    "halfHeight": 0.115
+  },
+  "bizjet": {
+    "refLengthM": 20.9,
+    "spanRatio": 1.005,
+    "footprintR": 0.547,
+    "halfHeight": 0.126
+  },
+  "ga": {
+    "refLengthM": 8.3,
+    "spanRatio": 1.325,
+    "footprintR": 0.696,
+    "halfHeight": 0.187
+  },
+  "heli": {
+    "refLengthM": 9,
+    "spanRatio": 1.111,
+    "footprintR": 0.595,
+    "halfHeight": 0.187
+  }
+}

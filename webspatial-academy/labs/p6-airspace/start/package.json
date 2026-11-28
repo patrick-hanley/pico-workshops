@@ -1,0 +1,32 @@
+{
+  "name": "p6-airspace-start",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5306",
+    "dev:xr": "vite --host 0.0.0.0 --port 5306",
+    "build": "tsc --noEmit && vite build",
+    "build:xr": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 5306",
+    "preview:xr": "vite preview --host 0.0.0.0 --port 5306",
+    "test": "node --test src/**/*.test.ts",
+    "record": "node recorder.ts"
+  },
+  "dependencies": {
+    "@webspatial/core-sdk": "2.0.0",
+    "@webspatial/react-sdk": "2.0.0",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.3",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
+    "@types/three": "^0.160.0",
+    "@vitejs/plugin-react": "^6.0.4",
+    "three": "^0.160.0",
+    "typescript": "~6.0.2",
+    "vite": "^8.2.0"
+  }
+}

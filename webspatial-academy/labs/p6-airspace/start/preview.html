@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SFO Airspace · Home scene preview</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #14171c; overflow: hidden; font-family: -apple-system, system-ui, sans-serif; color: #f3f1ec; }
+      canvas { display: block; width: 100vw; height: 100vh; }
+      #hud { position: fixed; left: 24px; top: 20px; pointer-events: none; text-shadow: 0 1px 8px rgba(0,0,0,.6); }
+      #hud h1 { margin: 0 0 4px; font-size: 22px; font-weight: 600; letter-spacing: .01em; }
+      #hud p { margin: 0; font-size: 14px; opacity: .8; }
+      #help { position: fixed; right: 24px; bottom: 18px; font-size: 12px; opacity: .55; }
+    </style>
+  </head>
+  <body>
+    <div id="hud"><h1>SFO, as a coffee cup</h1><p id="status">Loading…</p></div>
+    <div id="help">drag to orbit · scroll to zoom · space: pause rotation · H: hide text</div>
+    <script type="module" src="/src/preview3d.ts"></script>
+  </body>
+</html>
