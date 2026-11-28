@@ -24,11 +24,11 @@ npm run dev          # then open one of these:
 ## Same moment, or the same hour everywhere
 
 Replay can line the cups up two ways. **Same moment** plays every cup at one instant: at 5:09 PM in San
-Francisco it is 1:09 AM in London, and Heathrow's cup is nearly empty. **Local time** plays each cup at the
+Francisco it is 1:09 AM in London, and Heathrow's cup is nearly empty (and what is there is parked). **Local time** plays each cup at the
 same hour on its own clock, so every airport's evening rush plays together. Each cup's label shows the time
 on its own clock.
 
-| Same moment: LHR at 1:09 AM, 3 aircraft | Local time: LHR at 5:09 PM, 34 aircraft |
+| Same moment: LHR at 1:09 AM, 11 aircraft | Local time: LHR at 5:09 PM, 63 aircraft |
 |---|---|
 | ![The same three cups at one instant: Heathrow's cup, at 1:09 AM local time, has almost no traffic](docs/media/line-up-same-moment.jpg) | ![The three cups lined up by local time: Heathrow's cup at 5:09 PM is busy](docs/media/line-up-local-time.jpg) |
 
@@ -67,15 +67,23 @@ and over it. Orbit with the mouse; click the code in front of a saucer to change
 ## Your own photo
 
 `photo.html`: drop in a photo with one or more cups in it. Every cup is found, rim included, and becomes an
-airport (SFO, OAK, SJC, then other big airports). Its traffic flies over the cup with altitude-coloured trails,
-the opening standing in for the airport: arrivals descend into the cup, departures climb out. Missed a cup?
+airport (SFO, OAK, SJC, then other big airports). The opening is the airport, to scale: each airport is sized so
+the area its parked and taxiing aircraft cover fills the opening, centred on where they actually are (often not
+the airport's official reference point). Ground traffic stays inside the rim; arrivals and departures keep the
+same scale, with altitude-coloured trails, and fade out a couple of cup-widths away so they don't cross the
+other cups. Missed a cup?
 Click it once and its rim is fitted from there. Remove a cup with the × on its label. Cups and airports are
 remembered per photo; **Find cups again** (`R`) starts over.
 
 - **Keys:** space pauses the replay, `H` hides the controls, `T` trails, `G` ground traffic (parked and taxiing
-  aircraft, off by default; they pile up in the cup, because that is where the airport is).
-- **Sliders:** plane size, spread (how big each airport's 30 nm circle is in the photo; set automatically so
-  neighbouring cups overlap little), altitude stretch, turn the map (match the compass to the photo).
+  aircraft, on by default).
+- **Sliders:** plane size (1: an A320 is 0.13 of the opening's radius, other types by their real length), spread
+  (1: the airport's ground traffic fills the opening; lower shrinks it, higher spreads it past the rim), altitude
+  stretch, turn the map (match the compass to the photo).
+- **Calibration:** `src/footprint.ts` measures each airport's ground area (median position of its ground
+  traffic, and the radius that holds 97% of it) from the day being played, and remembers it per airport so the
+  next visit starts calibrated; SFO's ground traffic comes out within ~2.2 km of a centre ~800 m west of its
+  reference point.
 - **How the cups are found:** MediaPipe's object detector (EfficientDet-Lite2, COCO `cup` / `wine glass` /
   `bowl`) runs in the browser; the photo never leaves your machine. The model (~12 MB) and its WASM runtime
   load from Google's and jsDelivr's CDNs the first time. Then `src/rimFit.ts` searches each cup's box for the

@@ -10,6 +10,7 @@
 import { flightsAt, frameIndexAt, decodeTaggedFrame } from './replay.ts'
 import { extrapolate } from './flights.ts'
 import { utcOffsetMs, type Airport } from './airports.ts'
+import { footprintOf, groundPoints, type Footprint } from './footprint.ts'
 import type { Flight, ReplayFrame } from './types.ts'
 
 const HOUR = 3_600_000
@@ -103,6 +104,30 @@ export class TrafficControl {
     const text = new Date(t).toLocaleTimeString([], { timeZone: a.tz, hour: 'numeric', minute: '2-digit' })
     this.clockCache.set(a.icao, { minute, text })
     return text
+  }
+
+  // Where this airport's ground traffic is (centre and size), measured from the traffic loaded so far and
+  // remembered per airport, so the next visit starts calibrated. Re-measured as more of the day loads.
+  private footprints = new Map<string, { fp: Footprint; frames: number }>()
+  private liveGround = new Map<string, ReplayFrame[]>()
+  footprint(a: Airport): Footprint {
+    const d = this.data.get(a.icao)
+    const frames = this.mode === 'live' ? (this.liveGround.get(a.icao) ?? []) : (d?.frames ?? [])
+    const hit = this.footprints.get(a.icao)
+    if (hit && (frames.length < hit.frames * 1.25 + 20)) return hit.fp
+    const measured = footprintOf(groundPoints(frames, a))
+    const key = `p6-footprint:${a.icao}`
+    let fp = measured
+    if (measured.samples < 400) { // too little to trust yet: use what an earlier visit measured, if more
+      try {
+        const saved = JSON.parse(localStorage.getItem(key) ?? 'null') as Footprint | null
+        if (saved && saved.samples > measured.samples) fp = saved
+      } catch { /* private mode */ }
+    } else {
+      try { localStorage.setItem(key, JSON.stringify(measured)) } catch { /* private mode */ }
+    }
+    this.footprints.set(a.icao, { fp, frames: frames.length })
+    return fp
   }
 
   // How far ahead of simTime this airport is read: your UTC offset minus its own, so its wall clock
@@ -259,7 +284,13 @@ export class TrafficControl {
       for (const line of (await res.text()).split('\n')) {
         const d = line ? decodeTaggedFrame(line) : null
         const a = d && this.data.get(d.airport)
-        if (a) a.live = { flights: d.frame.flights, at: d.frame.t }
+        if (a) {
+          a.live = { flights: d.frame.flights, at: d.frame.t }
+          const g = this.liveGround.get(d.airport) ?? []
+          g.push({ t: d.frame.t, flights: d.frame.flights.filter((f) => f.onGround) })
+          if (g.length > 600) g.splice(0, g.length - 600)
+          this.liveGround.set(d.airport, g)
+        }
       }
     } catch { /* keep the last frames */ } finally {
       this.liveInFlight = false

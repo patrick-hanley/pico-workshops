@@ -6,18 +6,18 @@
 // Open http://localhost:5306/photo.html while `npm run dev` runs. URL options:
 //   ?img=/photos/mine.jpg   load a photo from public/ instead of picking one
 //   ?airports=SFO,OAK       airports for the cups, left to right (default SFO, OAK, SJC, ...)
-//   ?mode=live|replay  ?day=recent|YYYY-MM-DD  ?speed=120  ?size=1.2  ?spread=1  ?alt=6  ?debug (draw the fitted rims)
+//   ?mode=live|replay  ?day=recent|YYYY-MM-DD  ?speed=120  ?size=1  ?spread=1 (1: the airport's ground traffic fills the opening)  ?alt=3  ?debug (draw the fitted rims)
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import '@pico/theme/pico.css'
 import './stage.css'
-import { toDiorama, trackToYaw, type LatLon } from './geo.ts'
+import { toLocalMetres, trackToYaw } from './geo.ts'
 import { TrafficControl } from './trafficControl.ts'
 import { buildPlane, loadFamilies, planeLength } from './planeFactory.ts'
 import type { TypeInfo } from './aircraftTypes.ts'
 import { aircraftKind } from './aircraftKind.ts'
 import { altBand } from './aircraft.ts'
-import { CUP_OPENING_RADIUS_M, type CupView } from './photoCal.ts'
+import type { CupView } from './photoCal.ts'
 import { ellipseToView, type Ellipse } from './rimFit.ts'
 import { cupAt, detectCups, preloadDetector, type FoundCup } from './cupDetect.ts'
 import { airportByCode, defaultAirportFor, type Airport } from './airports.ts'
@@ -30,7 +30,15 @@ const TRAIL_MS = 300_000 // time of trail behind each aircraft
 const TRAIL_STEP_MS = 10_000
 const MAX_TRAIL = Math.ceil(TRAIL_MS / TRAIL_STEP_MS) + 2
 const MAX_CUPS = 8
-const DIORAMA_RADII_PER_CUP = 0.2 / CUP_OPENING_RADIUS_M // the 30 nm circle, in cup-opening radii, at spread 1
+// Each airport is scaled so the area its ground traffic covers fills this much of the cup's opening (at
+// spread 1), centred on it: parked and taxiing aircraft sit inside the cup, and every path keeps the same scale.
+const FILL = 0.85
+const FT = 0.3048
+// Away from its cup an airport's traffic fades out (from FADE_FROM to FADE_TO opening-radii from the centre):
+// at true scale, approach paths run many cup-widths away, across the photo and the other cups.
+const FADE_FROM = 1.8
+const FADE_TO = 3.2
+const A320_IN_RADII = 0.13 // an A320 is this many opening-radii long at plane size 1; other types by real length
 
 // The photo element is made here, not in photo.html: it has no source until the user picks a photo.
 const photo = Object.assign(document.createElement('img'), { id: 'photo', alt: 'Your photo, with live air traffic drawn over the cups' })
@@ -45,7 +53,6 @@ for (const k of ['size', 'spread', 'alt'] as const) {
   const p = params.get(k)
   if (p) ui[k].value = p
 }
-let spreadTouched = params.has('spread')
 const trailsOn = $<HTMLInputElement>('trails')
 const groundOn = $<HTMLInputElement>('ground')
 const pref = {
@@ -54,7 +61,7 @@ const pref = {
 }
 if (pref.get('p6-trails') === '0') trailsOn.checked = false
 if (params.get('trails') === '0') trailsOn.checked = false
-if (pref.get('p6-ground') === '1') groundOn.checked = true
+groundOn.checked = pref.get('p6-ground') !== '0' // on by default: ground traffic sits inside the cup
 if (params.has('ground')) groundOn.checked = params.get('ground') !== '0'
 trailsOn.addEventListener('change', () => pref.set('p6-trails', trailsOn.checked ? '1' : '0'))
 groundOn.addEventListener('change', () => pref.set('p6-ground', groundOn.checked ? '1' : '0'))
@@ -88,6 +95,7 @@ interface Cup {
   view: CupView | null      // in displayed-photo pixels
   label: CupLabel
   shown: number             // aircraft drawn last frame
+  fit: { e: number; n: number; r: number } | null // ground footprint in use (eased), metres
 }
 let cups: Cup[] = []
 let nextId = 1
@@ -107,7 +115,7 @@ function makeCup(found: FoundCup, airport: Airport): Cup {
   root.add(world)
   scene.add(root)
   const cup: Cup = {
-    id: nextId++, found, airport, root, world, planes: new Map(), view: null, shown: -1,
+    id: nextId++, found, airport, root, world, planes: new Map(), view: null, shown: -1, fit: null,
     label: cupLabel(airport, { change: (a) => changeAirport(cup, a), remove: () => removeCup(cup) }),
   }
   labels.append(cup.label.el)
@@ -116,6 +124,7 @@ function makeCup(found: FoundCup, airport: Airport): Cup {
 
 function changeAirport(c: Cup, a: Airport) {
   c.airport = a
+  c.fit = null
   for (const hex of [...c.planes.keys()]) dropPlane(c, hex)
   c.shown = -1
   c.label.setAirport(a)
@@ -168,7 +177,6 @@ function removeCup(c: Cup) {
   cups = cups.filter((x) => x !== c)
   placeLabels()
   saveCups()
-  autoSpread()
   if (!cups.length) setStatus('No cups. <strong>Click a cup</strong> in the photo to add it.')
 }
 
@@ -203,25 +211,6 @@ function loadSaved(): (FoundCup & { airport: string })[] | null {
   } catch {
     return null
   }
-}
-
-// Spread: keep neighbouring cups' 30 nm circles from piling on top of each other (unless the user set it).
-function autoSpread() {
-  if (spreadTouched) return
-  if (cups.length < 2) {
-    if (ui.spread.value !== '1') { ui.spread.value = '1'; ui.spread.dispatchEvent(new Event('input')) }
-    return
-  }
-  const w = W()
-  let s = 1
-  for (const a of cups) for (const b of cups) {
-    if (a === b) continue
-    const d = Math.hypot((a.found.ellipse.cx - b.found.ellipse.cx) * w, (a.found.ellipse.cy - b.found.ellipse.cy) * H())
-    const r = Math.max(a.found.ellipse.a, b.found.ellipse.a) * w * DIORAMA_RADII_PER_CUP
-    s = Math.min(s, (0.75 * d) / r)
-  }
-  ui.spread.value = String(Math.max(Number(ui.spread.min), Math.round(s * 20) / 20))
-  ui.spread.dispatchEvent(new Event('input'))
 }
 
 // ---------------------------------------------------------------- layout and rim marks
@@ -304,7 +293,6 @@ async function findCups(useSaved: boolean) {
 function afterCupsChanged() {
   saveCups()
   layout()
-  autoSpread()
   flashRims()
   traffic.airportsChanged()
 }
@@ -376,10 +364,10 @@ function makePlane(c: Cup, f: Flight): Plane {
   const built = buildPlane(families, f)
   const geo = new THREE.BufferGeometry()
   const pos = new Float32Array(MAX_TRAIL * 3)
-  const col = new Float32Array(MAX_TRAIL * 3)
+  const col = new Float32Array(MAX_TRAIL * 4) // RGBA: trails fade by transparency (the canvas is see-through)
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
-  geo.setAttribute('color', new THREE.BufferAttribute(col, 3))
-  const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }))
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 4))
+  const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }))
   line.frustumCulled = false
   c.world.add(built.obj, line)
   return { obj: built.obj, info: built.info, halfHeight: built.halfHeight, line, pts: [], pos, col }
@@ -388,27 +376,43 @@ function makePlane(c: Cup, f: Flight): Plane {
 function updateCup(c: Cup, now: number) {
   const view = c.view
   if (!view) return
-  const pxPerM = view.a / CUP_OPENING_RADIUS_M
   const size = Number(ui.size.value)
-  const spread = Number(ui.spread.value)
   const alt = Number(ui.alt.value)
-  const origin: LatLon = c.airport
+  // px per real metre: the ground footprint fills the opening; altitude uses the same scale, stretched.
+  const fp = traffic.footprint(c.airport)
+  const want = { e: fp.east, n: fp.north, r: fp.radius }
+  if (!c.fit) c.fit = want
+  else for (const key of ['e', 'n', 'r'] as const) c.fit[key] += (want[key] - c.fit[key]) * 0.05 // ease to a better measurement
+  const k = ((FILL * view.a) / c.fit.r) * Number(ui.spread.value)
   c.world.rotation.y = (Number(ui.rot.value) * Math.PI) / 180
   const place = (lat: number, lon: number, altFt: number) => {
-    const d = toDiorama(lat, lon, altFt, alt, origin)
-    return new THREE.Vector3(d.x * spread * pxPerM, d.y * pxPerM, d.z * spread * pxPerM)
+    const m = toLocalMetres(lat, lon, c.airport)
+    return new THREE.Vector3((m.east - c.fit!.e) * k, altFt * FT * k * alt, -(m.north - c.fit!.n) * k)
   }
+  const rim = view.a * 0.97
+  // This airport's ground traffic (within 1.6x its footprint) stays inside the opening, aircraft included.
+  // Ground traffic further out belongs to another airport (SFO's 30 nm takes in OAK and SJC): left in place,
+  // it fades out with everything else that far away.
+  const intoCup = (q: THREE.Vector3, len: number) => {
+    const d = Math.hypot(q.x, q.z), max = Math.max(0, rim - len / 2)
+    if (d > max && d < view.a * FILL * 1.6) { q.x *= max / d; q.z *= max / d }
+    return q
+  }
+  const fade = (q: THREE.Vector3) => Math.min(1, Math.max(0, (FADE_TO - Math.hypot(q.x, q.z) / view.a) / (FADE_TO - FADE_FROM)))
   const flights = traffic.flights(c.airport.icao).filter((f) => (groundOn.checked || !f.onGround) && aircraftKind(f.type, f.category) !== 'vehicle')
   const seen = new Set<string>()
   for (const f of flights) {
     let p = c.planes.get(f.hex)
     if (!p) { p = makePlane(c, f); c.planes.set(f.hex, p) }
     seen.add(f.hex)
-    // True relative sizes: an A320 is 0.36 cup-radii long at size 1, every other type scales by its real length.
-    const len = Math.max(planeLength(p.info, 0.36 * view.a * size), 0.05 * view.a)
+    // True relative sizes: an A320 is A320_IN_RADII opening-radii long at size 1, other types by real length.
+    const len = Math.max(planeLength(p.info, A320_IN_RADII * view.a * size), 0.025 * view.a)
     const at = place(f.lat, f.lon, f.altFt)
-    p.obj.scale.setScalar(len)
-    p.obj.position.set(at.x, at.y + p.halfHeight * len, at.z)
+    if (f.onGround) intoCup(at, len)
+    const near = fade(at)
+    p.obj.visible = near > 0
+    p.obj.scale.setScalar(len * near)
+    p.obj.position.set(at.x, at.y + p.halfHeight * len * near, at.z)
     p.obj.rotation.y = trackToYaw(f.trackDeg)
     const last = p.pts.at(-1)
     if (!last || Math.abs(now - last.t) >= TRAIL_STEP_MS) {
@@ -420,9 +424,10 @@ function updateCup(c: Cup, now: number) {
     const n = p.pts.length + 1
     for (let i = 0; i < n; i++) {
       const q = i < p.pts.length ? place(p.pts[i].lat, p.pts[i].lon, p.pts[i].altFt) : at
-      const k = (i + 1) / n // oldest dimmest
+      if (i < p.pts.length && p.pts[i].altFt === 0 && f.onGround) intoCup(q, len)
+      const k = ((i + 1) / n) * fade(q) // oldest dimmest, and fading away from the cup
       p.pos.set([q.x, q.y, q.z], i * 3)
-      p.col.set([colr.r * k, colr.g * k, colr.b * k], i * 3)
+      p.col.set([colr.r, colr.g, colr.b, k], i * 4)
     }
     p.line.visible = trailsOn.checked
     const g = p.line.geometry
@@ -464,8 +469,6 @@ for (const [k, label] of [['size', 'v-size'], ['spread', 'v-spread'], ['alt', 'v
   ui[k].addEventListener('input', show)
   show()
 }
-ui.spread.addEventListener('pointerdown', () => { spreadTouched = true })
-ui.spread.addEventListener('keydown', () => { spreadTouched = true })
 addEventListener('keydown', (e) => {
   if ((e.target as HTMLElement).closest('input[type="text"], select') || pickerOpen()) return
   const key = e.key.toLowerCase()
